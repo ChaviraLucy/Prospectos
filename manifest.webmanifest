@@ -1,0 +1,13 @@
+{
+  "name": "Mis prospectos",
+  "short_name": "Prospectos",
+  "start_url": "/Prospectos/",
+  "scope": "/Prospectos/",
+  "display": "standalone",
+  "background_color": "#111827",
+  "theme_color": "#7c3aed",
+  "icons": [
+    { "src": "/Prospectos/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/Prospectos/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
