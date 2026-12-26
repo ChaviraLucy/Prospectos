@@ -518,6 +518,23 @@ table.comm-table tr.is-next td{box-shadow:inset 0 0 0 1.5px var(--brand)}
 }
 .pkg-item[aria-selected="true"]{background:var(--brand-soft);font-weight:700}
 .pkg-chosen{font-weight:700;margin-top:8px}
+.pkg-item .pkg-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.pkg-item .pkg-name{font-weight:700;overflow-wrap:anywhere}
+.pkg-item .pkg-promo{flex:none;font-weight:900;color:var(--brand);white-space:nowrap}
+@media (prefers-color-scheme:dark){.pkg-item .pkg-promo{color:var(--purple)}}
+.pkg-item .pkg-meta{display:block;color:var(--muted);font-size:.84rem;line-height:1.4;margin-top:2px;overflow-wrap:anywhere}
+.pkg-note{color:var(--muted);font-size:.86rem;line-height:1.4;margin:8px 0 0;overflow-wrap:anywhere}
+.pkg-note strong{color:var(--ink)}
+.catalog-preview{margin:10px 0 0}
+.catalog-preview summary{cursor:pointer;font-weight:600;color:var(--brand);min-height:36px}
+.catalog-list{border:1px solid var(--line);border-radius:12px;background:var(--surface);
+  max-height:240px;overflow-y:auto;margin-top:8px}
+.catalog-row{display:flex;justify-content:space-between;gap:10px;align-items:baseline;
+  padding:9px 12px;border-top:1px solid var(--line)}
+.catalog-row:first-child{border-top:none}
+.catalog-row .c-main{min-width:0;overflow-wrap:anywhere}
+.catalog-row .c-meta{display:block;color:var(--muted);font-size:.82rem;line-height:1.35}
+.catalog-row .c-price{flex:none;font-weight:900;white-space:nowrap}
 textarea.format-text{min-height:280px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.95rem;line-height:1.55}
 .checkline{display:flex;gap:10px;align-items:flex-start;margin:12px 0}
 .checkline input{width:24px;height:24px;flex:none;margin-top:1px;accent-color:var(--brand)}
@@ -586,7 +603,7 @@ textarea.format-text{min-height:280px;font-family:ui-monospace,SFMono-Regular,Me
       <li>En el menú izquierdo entra a <strong>Authentication</strong> → <strong>Comenzar</strong> → pestaña <strong>Sign-in method</strong> → <strong>Google</strong> → actívalo y guarda. En esa misma pestaña activa también <strong>Correo electrónico/contraseña</strong> y guarda: es la entrada alterna para el teléfono de la compañía, donde Google puede decir “acceso restringido / redireccionando”.</li>
       <li>En <strong>Authentication</strong> → <strong>Settings</strong> → <strong>Authorized domains</strong> → <strong>Add domain</strong>: agrega el dominio donde va a vivir esta página. Si la subes a GitHub Pages es tu usuario, por ejemplo <code>tuusuario.github.io</code>. Sin este paso Google no te deja entrar desde ahí.</li>
       <li>En el menú izquierdo entra a <strong>Firestore Database</strong> → <strong>Crear base de datos</strong> → modo <strong>producción</strong> → elige la ubicación más cercana y crea.</li>
-      <li>Ya creada, entra a la pestaña <strong>Reglas</strong>, borra lo que haya y pega estas reglas. Con ellas <strong>solo tu cuenta</strong> puede ver y cambiar tus prospectos:
+      <li>Ya creada, entra a la pestaña <strong>Reglas</strong>, borra lo que haya y pega estas reglas. Con ellas <strong>solo tu cuenta</strong> puede ver y cambiar tus prospectos, y la configuración de paquetes de tu página de planes (<code>public/planesIzzi</code>) se puede <strong>leer sin sesión</strong> —para que tus clientes vean los paquetes y esta lista tome los precios sola— pero <strong>solo tu cuenta puede cambiarla</strong>:
         <pre class="rules" id="rulesText">rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -594,9 +611,15 @@ service cloud.firestore {
       allow read, write: if request.auth != null
                          &amp;&amp; request.auth.uid == uid;
     }
+    match /public/planesIzzi {
+      allow read: if true;
+      allow write: if request.auth != null
+                    &amp;&amp; request.auth.uid == 'TU_UID';
+    }
   }
 }</pre>
         <button type="button" class="btn small" id="copyRulesBtn">Copiar reglas</button>
+        <br><span class="muted small-text">Donde dice <code>TU_UID</code> va el identificador de tu cuenta: al entrar aquí, en <strong>Ajustes ⚙️ → Firebase</strong> las reglas ya salen con tu UID puesto, listas para copiar y publicar. Sin ese UID, tu página de planes no podrá guardar los paquetes en Firebase (tus prospectos sí funcionan).</span>
       </li>
       <li>Vuelve aquí, pega tu <code>firebaseConfig</code> y toca <strong>Guardar y conectar</strong>. Después entras con tu cuenta de Google y listo.</li>
     </ol>
@@ -683,6 +706,7 @@ service cloud.firestore {
 
   <div id="demoBar" class="demo-bar hidden">Modo prueba: esto no se está guardando. Conecta tu Firebase para que tus prospectos se guarden y se sincronicen.</div>
   <div id="syncBar" class="notice info small-text hidden"></div>
+  <div id="catalogBar" class="notice warn small-text hidden" role="alert"></div>
 
   <section id="agendaSection" class="agenda hidden" aria-label="Agenda de instalaciones y pagos">
     <div class="agenda-head">
@@ -738,23 +762,526 @@ PACKAGES.push({group:"Pura televisión", value:"Pura televisión", label:"Pura t
 PACKAGES.push({group:"Puro móvil", value:"Puro móvil", label:"Puro móvil (solo móvil)"});
 PACKAGES.push({group:"Otro", value:"Otro", label:"Otro (escribirlo)"});
 
-var FIELDS = ["name","phone","phone2","address","postalCode","coordinates","sipreId","package","packagePrice","email","installAt","cutoffDate",
+/* ================= paquetes de su página de planes izzi =================
+   La misma configuración que guarda su página de paquetes, ahora en
+   la MISMA base de datos Firebase: la página de planes la guarda
+   automáticamente al editar en el documento público de lectura
+   public/planesIzzi (sus clientes la leen sin sesión; solo la
+   cuenta de Lucy puede escribirla, según las reglas), con la
+   configuración en el campo configJson (texto JSON), en el mismo
+   formato del respaldo planes-izzi-actualizados.json: plans[] y
+   mobilePlans[] (más cur, promoBanner, platformCatalog,
+   firstMonthRules, faqs y updatedAt). Esta lista de prospectos lo
+   lee sola al abrir y se queda escuchando: si Lucy edita un precio
+   en su página de planes, aquí se actualiza sin cargar ningún
+   archivo. Cada plan trae name, type, price, promoMonths,
+   promoDiscount, hasMobile, mbSpec y channels. El precio promoción
+   que se toma para el prospecto y su comisión es el de después del
+   descuento: price - promoDiscount (ej. IZZI 120: $429 - $81 = $348).
+   La carga manual del .json en Ajustes queda solo como respaldo:
+   si el documento público todavía no existe o Firebase no deja
+   leerlo, se avisa claro y se sigue con el catálogo cargado antes
+   (el respaldo manual guardado en users/<uid>/settings/packageCatalog
+   o la última copia leída de Firebase en este dispositivo). Los
+   prospectos ya guardados NO cambian su precio cuando cambia un
+   paquete: el precio nuevo sale al elegir el paquete otra vez. */
+var PACKAGE_CATALOG_KEY = "misProspectosPaquetesIzzi";
+/* Documento compartido con la página de planes: ruta exacta
+   public/planesIzzi, campo configJson, en el mismo proyecto
+   Firebase. Es el mismo documento que esa página guarda al editar
+   y que sus clientes leen sin sesión. */
+var PUBLIC_PLANS_COLLECTION = "public";
+var PUBLIC_PLANS_DOC = "planesIzzi";
+var PUBLIC_PLANS_PATH = PUBLIC_PLANS_COLLECTION+"/"+PUBLIC_PLANS_DOC;
+function catalogNum(v){
+  var n=parseFloat(String(v==null?"":v).replace(/[$,\s]/g,""));
+  return isNaN(n) ? 0 : n;
+}
+function catalogPromoPrice(price,promoDiscount){
+  return Math.round(Math.max(0,catalogNum(price)-Math.max(0,catalogNum(promoDiscount)))*100)/100;
+}
+/* Cómo cuenta un paquete del archivo en el esquema de comisiones,
+   según su type y si ya incluye móvil (hasMobile). En izzi el
+   paquete Internet + TV ya es el 3P (internet + telefonía + TV) y
+   con móvil es 3PM; puro Internet o pura TV con móvil es 1PM, y un
+   solo servicio (Internet, Solo TV o Móvil) es 1P. */
+function commissionLabelForPlan(plan){
+  var t=norm(plan && plan.type).trim();
+  if(/\b3\s*p\s*m\b/.test(t)) return "3PM";
+  if(/\b2\s*p\s*m\b/.test(t)) return "2PM";
+  if(/\b1\s*p\s*m\b/.test(t)) return "1PM";
+  if(/\b3p\b/.test(t)) return (plan.hasMobile ? "3PM" : "3P");
+  if(/\b2p\b/.test(t)) return (plan.hasMobile ? "2PM" : "2P");
+  if(/\b1p\b/.test(t)) return (plan.hasMobile ? "1PM" : "1P");
+  var internet=/internet/.test(t);
+  var tv=/\btv\b|television/.test(t) || catalogNum(plan && plan.channels)>0;
+  var phone=/telefonia|telefono fijo|linea fija/.test(t);
+  var mobile=!!(plan && plan.hasMobile) || /movil/.test(t);
+  if(tv && mobile && (internet||phone)) return "3PM";
+  if(tv && (internet||phone)) return "3P";
+  if(internet && phone && mobile) return "2PM";
+  if(mobile && (internet||phone||tv)) return "1PM";
+  if(internet && phone) return "2P";
+  if(internet||tv||phone||mobile) return "1P";
+  if(/negocios/.test(t)) return "1P";
+  return "";
+}
+function normalizeCatalogItem(raw,kind){
+  if(!raw || typeof raw!=="object") return null;
+  var name=String(raw.name||"").trim();
+  var price=catalogNum(raw.price);
+  if(!name || !(price>0)) return null;
+  var isMobileKind=(kind==="mobile" || raw.sourceKind==="mobile");
+  var type=String(raw.type||(isMobileKind?"Móvil":"")).trim();
+  var promoDiscount=Math.min(price,Math.max(0,catalogNum(raw.promoDiscount)));
+  var item={
+    id:String(raw.id||("pkg-"+norm(name).replace(/[^a-z0-9]+/g,"-"))),
+    name:name,
+    type:type,
+    price:Math.round(price*100)/100,
+    promoDiscount:Math.round(promoDiscount*100)/100,
+    promoMonths:Math.max(0,parseInt(raw.promoMonths,10)||0),
+    promoPrice:catalogPromoPrice(price,promoDiscount),
+    mbSpec:String(raw.mbSpec||raw.dataSpec||raw.spec||"").trim(),
+    channels:Math.max(0,parseInt(raw.channels,10)||0),
+    hasMobile:!!raw.hasMobile || /^movil$/.test(norm(type).trim()),
+    sourceKind:isMobileKind ? "mobile" : "plan",
+    commissionType:""
+  };
+  item.commissionType=/^(3PM|3P|2PM|2P|1PM|1P)$/.test(String(raw.commissionType||""))
+    && raw.sourceKind ? String(raw.commissionType) : commissionLabelForPlan(item);
+  return item;
+}
+function normalizePackageCatalog(data){
+  if(!data || !Array.isArray(data.items)) return null;
+  var seen={}, items=[];
+  data.items.forEach(function(raw){
+    var item=normalizeCatalogItem(raw,raw && raw.sourceKind);
+    if(!item) return;
+    var key=item.id+"|"+norm(item.name).replace(/\s+/g,"")+"|"+item.price;
+    if(seen[key]) return;
+    seen[key]=1; items.push(item);
+  });
+  if(!items.length) return null;
+  return {items:items,loadedAt:String(data.loadedAt||""),
+    sourceName:String(data.sourceName||""),
+    /* "firebase" = leído solo del documento público de su página de
+       planes; "manual" = respaldo .json cargado a mano en Ajustes. */
+    sourceType:(data.sourceType==="firebase"||data.sourceType==="manual")
+      ? data.sourceType : ""};
+}
+/* Fecha guardada en el documento público (updatedAt): puede venir
+   como texto ISO, como Timestamp de Firestore o como milisegundos.
+   Si no se puede leer, se usa el momento de la lectura. */
+function catalogDateIso(v){
+  if(!v) return "";
+  if(typeof v==="string"){
+    var d=new Date(v);
+    return isNaN(d.getTime()) ? "" : d.toISOString();
+  }
+  if(typeof v==="number"){
+    var dn=new Date(v);
+    return isNaN(dn.getTime()) ? "" : dn.toISOString();
+  }
+  if(typeof v.toDate==="function"){
+    try{ return v.toDate().toISOString(); }catch(e){ return ""; }
+  }
+  if(typeof v.seconds==="number"){
+    var ds=new Date(v.seconds*1000);
+    return isNaN(ds.getTime()) ? "" : ds.toISOString();
+  }
+  return "";
+}
+/* Lee la configuración de paquetes tal cual la guarda su página de
+   planes, venga del documento público de Firebase
+   (public/planesIzzi, campo configJson) o del archivo
+   planes-izzi-actualizados.json: plans[] y mobilePlans[] en el
+   mismo formato. Por si la página de planes la guarda envuelta, se
+   acepta también dentro de config/data/siteConfig, y una lista
+   items[] ya normalizada. Devuelve el catálogo listo para elegir
+   paquete, con el precio promoción ya calculado. */
+function parsePackageCatalogData(data,sourceName,sourceType){
+  /* Documento compartido public/planesIzzi: la configuración va en
+     el campo configJson, como texto JSON en el mismo formato del
+     .json (plans[]/mobilePlans[]). Se acepta también si viniera ya
+     como objeto, y las demás envolturas como respaldo. */
+  var configJsonData=null;
+  if(data && typeof data.configJson==="string" && data.configJson.trim()){
+    try{ configJsonData=JSON.parse(data.configJson); }
+    catch(e){
+      throw new Error("El campo configJson de Firebase no se pudo leer como JSON ("+
+        e.message+"). Vuelve a guardar en tu página de planes.");
+    }
+  } else if(data && data.configJson && typeof data.configJson==="object"){
+    configJsonData=data.configJson;
+  }
+  var root=null;
+  var candidates=[configJsonData,data,
+    data && data.config, data && data.data,
+    data && data.siteConfig, data && data.planesConfig,
+    data && data.catalog];
+  for(var ci=0;ci<candidates.length;ci++){
+    var c=candidates[ci];
+    if(Array.isArray(c) || (c && (Array.isArray(c.plans) || Array.isArray(c.items)))){
+      root=c; break;
+    }
+  }
+  var plans=[], mobiles=[];
+  if(Array.isArray(root)) plans=root;
+  else if(root && Array.isArray(root.plans)){
+    plans=root.plans;
+    mobiles=Array.isArray(root.mobilePlans) ? root.mobilePlans : [];
+  }
+  else if(root && Array.isArray(root.items)){
+    var fromItems=normalizePackageCatalog(root);
+    if(fromItems){
+      fromItems.loadedAt=catalogDateIso(data && (data.updatedAt||data.loadedAt)) ||
+        fromItems.loadedAt || new Date().toISOString();
+      fromItems.sourceName=String(sourceName||fromItems.sourceName||"");
+      fromItems.sourceType=sourceType||fromItems.sourceType||"manual";
+      return fromItems;
+    }
+    throw new Error("La lista de paquetes no traía nombre y precio legibles.");
+  }
+  else if(data && (data.prospectos || data.prospects))
+    throw new Error("Ese es el respaldo de tus prospectos, no el de paquetes. El de paquetes es planes-izzi-actualizados.json, el que guarda tu página de paquetes de izzi.");
+  else if(data && data.name && data.price!=null) plans=[data];
+  else throw new Error("No trae la lista de paquetes (plans[]). Revisa que sea la configuración de tu página de paquetes de izzi.");
+  var seen={}, items=[];
+  function add(raw,kind){
+    var item=normalizeCatalogItem(raw,kind);
+    if(!item) return;
+    /* El mismo móvil puede venir en plans[] y en mobilePlans[]:
+       se queda una sola vez. */
+    var key=norm(item.name).replace(/\s+/g,"")+"|"+item.price+"|"+norm(item.type);
+    if(seen[key]) return;
+    seen[key]=1; items.push(item);
+  }
+  plans.forEach(function(p){ add(p,"plan"); });
+  mobiles.forEach(function(m){ add(m,"mobile"); });
+  if(!items.length)
+    throw new Error("Ningún paquete traía nombre y precio legibles. Revisa que sea la configuración completa de tu página de paquetes.");
+  return {items:items,
+    loadedAt:catalogDateIso(data && (data.updatedAt||data.loadedAt)) ||
+      catalogDateIso(root && (root.updatedAt||root.loadedAt)) ||
+      new Date().toISOString(),
+    sourceName:String(sourceName||"archivo pegado"),
+    sourceType:sourceType||"manual"};
+}
+/* Respaldo manual: lee el archivo .json tal cual lo guarda su
+   página de paquetes. También acepta que lo pegue como texto, una
+   lista suelta de paquetes, o el objeto envuelto en texto extra
+   (se toma del primer { al último }). */
+function parsePackageCatalogText(text,sourceName){
+  var rawText=String(text||"").replace(/^﻿/,"").trim();
+  if(!rawText) throw new Error("No llegó ningún texto. Elige el archivo planes-izzi-actualizados.json o pega su contenido completo.");
+  var data=null;
+  try{ data=JSON.parse(rawText); }
+  catch(e){
+    var i=rawText.indexOf("{"), j=rawText.lastIndexOf("}");
+    if(i>-1 && j>i){
+      try{ data=JSON.parse(rawText.slice(i,j+1)); }catch(e2){}
+    }
+    if(!data) throw new Error("Ese archivo no se pudo leer como JSON ("+e.message+"). Revisa que sea el planes-izzi-actualizados.json que descarga tu página de paquetes, sin cortarlo.");
+  }
+  try{
+    return parsePackageCatalogData(data,sourceName,"manual");
+  }catch(e){
+    if(/prospectos/.test(e.message)) throw e;
+    throw new Error(e.message+" Revisa que sea el planes-izzi-actualizados.json de tu página de paquetes.");
+  }
+}
+function loadLocalPackageCatalog(){
+  try{
+    var raw=localStorage.getItem(PACKAGE_CATALOG_KEY);
+    if(raw) return normalizePackageCatalog(JSON.parse(raw));
+  }catch(e){}
+  return null;
+}
+function storeLocalPackageCatalog(catalog){
+  try{
+    if(catalog) localStorage.setItem(PACKAGE_CATALOG_KEY,JSON.stringify(catalog));
+    else localStorage.removeItem(PACKAGE_CATALOG_KEY);
+  }catch(e){}
+}
+function packageCatalogDoc(){
+  return state.db.collection("users").doc(state.user.uid)
+    .collection("settings").doc("packageCatalog");
+}
+/* Documento compartido que escribe su página de planes al editar y
+   que esta lista lee sola: public/planesIzzi, lectura pública
+   (clientes sin sesión) y escritura solo de la cuenta de Lucy. */
+function publicPlansDoc(){
+  return state.db.collection(PUBLIC_PLANS_COLLECTION).doc(PUBLIC_PLANS_DOC);
+}
+/* Guarda el respaldo manual cargado a mano: en este dispositivo al
+   momento y en su Firebase (users/<uid>/settings/packageCatalog)
+   para que salga igual en el teléfono de la compañía mientras el
+   documento público no exista o no se pueda leer. En modo prueba
+   solo vive en la sesión, como todo lo demás. */
+function savePackageCatalog(catalog){
+  state.packageCatalog=catalog || {items:[],loadedAt:"",sourceName:"",sourceType:""};
+  if(!state.demo) storeLocalPackageCatalog(catalog);
+  if(state.demo || !state.db || !state.user) return Promise.resolve();
+  var data=catalog
+    ? {items:catalog.items,loadedAt:catalog.loadedAt,sourceName:catalog.sourceName,
+       sourceType:catalog.sourceType||"manual",
+       updatedAt:new Date().toISOString(),appVersion:APP_VERSION}
+    : {items:[],loadedAt:"",sourceName:"",sourceType:"",
+       updatedAt:new Date().toISOString(),appVersion:APP_VERSION};
+  return trackWrite(queueWrite(function(){
+    return packageCatalogDoc().set(data);
+  }),"el guardado de tus paquetes de izzi");
+}
+/* Huella del catálogo para avisar solo cuando de verdad cambió un
+   paquete o un precio, no en cada apertura. */
+function packageCatalogSignature(catalog){
+  var items=(catalog && catalog.items) || [];
+  return items.map(function(x){
+    return x.id+"|"+x.name+"|"+x.price+"|"+x.promoDiscount+"|"+x.commissionType;
+  }).join(";");
+}
+/* Aplica el catálogo leído del documento público: manda sobre el
+   respaldo manual, queda en este dispositivo para abrir sin señal,
+   y NO se copia al documento privado (no hace falta: la fuente es
+   el documento público y se vuelve a leer solo). */
+function applyPublicPackageCatalog(catalog,fromCache){
+  var changed=packageCatalogSignature(state.packageCatalog)!==
+    packageCatalogSignature(catalog);
+  var hadItems=!!((state.packageCatalog.items||[]).length);
+  state.packageCatalog=catalog;
+  storeLocalPackageCatalog(catalog);
+  state.publicCatalog={status:"ok",fromCache:!!fromCache,
+    updatedAt:catalog.loadedAt||"",checkedAt:new Date().toISOString(),error:""};
+  renderCatalogBar();
+  refreshPackageCatalogSettings();
+  if(changed && state.mode==="app")
+    toast("📦 Paquetes actualizados desde Firebase: "+catalog.items.length+
+      " paquetes con su precio promoción"+
+      (hadItems ? "" : " (ya salen al elegir paquete)"));
+}
+/* El documento público todavía no existe, no se pudo leer o no trae
+   paquetes: se avisa claro arriba de la lista y en Ajustes, y se
+   sigue con el catálogo cargado antes, sin borrarlo. */
+function setPublicCatalogProblem(status,errorText){
+  state.publicCatalog={status:status,fromCache:false,
+    updatedAt:(state.publicCatalog && state.publicCatalog.updatedAt)||"",
+    checkedAt:new Date().toISOString(),error:String(errorText||"")};
+  renderCatalogBar();
+  refreshPackageCatalogSettings();
+}
+function handlePublicPlansSnapshot(doc){
+  if(!doc.exists){
+    /* Sin señal, Firestore puede entregar "no existe" desde la copia
+       del teléfono sin haber preguntado al servidor: eso no prueba
+       que el documento falte, así que se espera la respuesta real. */
+    if(doc.metadata && doc.metadata.fromCache &&
+       !(state.publicCatalog && state.publicCatalog.status==="ok")){
+      state.publicCatalog={status:"loading",fromCache:true,updatedAt:"",
+        checkedAt:new Date().toISOString(),error:""};
+      renderCatalogBar();
+      refreshPackageCatalogSettings();
+      return;
+    }
+    setPublicCatalogProblem("missing","");
+    return;
+  }
+  var catalog=null;
+  try{
+    catalog=parsePackageCatalogData(doc.data(),
+      "Firebase · "+PUBLIC_PLANS_PATH,"firebase");
+  }catch(e){
+    setPublicCatalogProblem("invalid",e.message);
+    return;
+  }
+  applyPublicPackageCatalog(catalog,
+    !!(doc.metadata && doc.metadata.fromCache));
+}
+function handlePublicPlansError(e){
+  setPublicCatalogProblem("error",firestoreErrorText(e));
+}
+/* Lectura automática al abrir: se queda escuchando el documento
+   público, así un precio editado en la página de planes se refleja
+   aquí sin recargar ni cargar archivos. */
+function startPublicPlansListener(){
+  if(state.unsubPublicPlans){ state.unsubPublicPlans(); state.unsubPublicPlans=null; }
+  if(state.demo || !state.db) return;
+  state.publicCatalog={status:"loading",fromCache:false,updatedAt:"",
+    checkedAt:"",error:""};
+  renderCatalogBar();
+  state.unsubPublicPlans=publicPlansDoc().onSnapshot(
+    {includeMetadataChanges:true},
+    handlePublicPlansSnapshot,handlePublicPlansError);
+}
+/* Botón de Ajustes para volver a leerlo en el momento, sin esperar. */
+function refreshPublicPlansNow(){
+  if(state.demo || !state.db)
+    return Promise.reject(new Error("Conecta tu Firebase para leer los paquetes de ahí."));
+  state.publicCatalog={status:"loading",fromCache:false,
+    updatedAt:(state.publicCatalog && state.publicCatalog.updatedAt)||"",
+    checkedAt:"",error:""};
+  renderCatalogBar();
+  refreshPackageCatalogSettings();
+  return publicPlansDoc().get({source:"server"})
+    .then(function(doc){
+      handlePublicPlansSnapshot(doc);
+      return state.publicCatalog;
+    })
+    .catch(function(e){
+      handlePublicPlansError(e);
+      throw e;
+    });
+}
+/* Aviso fijo arriba de la lista solo cuando hay un problema real
+   con el documento público: si todo leyó bien, no estorba. */
+function renderCatalogBar(){
+  var bar=document.getElementById("catalogBar");
+  if(!bar) return;
+  var pc=state.publicCatalog||{status:"idle"};
+  var items=(state.packageCatalog && state.packageCatalog.items) || [];
+  var keep=items.length
+    ? "Mientras, sigues con los "+items.length+" paquetes cargados antes"+
+      (state.packageCatalog.sourceName
+        ? " ("+state.packageCatalog.sourceName+")" : "")+"."
+    : "Mientras, al elegir paquete salen los tipos genéricos (3P, 2P, 1P…) y el precio lo pones a mano.";
+  var text="";
+  if(!state.demo && state.mode==="app" && pc.status==="missing")
+    text="⚠ <strong>Todavía no se encontró la configuración de paquetes en Firebase</strong> "+
+      "(<code>"+esc(PUBLIC_PLANS_PATH)+"</code>). Entra a tu página de planes con tu cuenta y "+
+      "guarda cualquier edición una vez para crearla; en cuanto exista, aquí se lee sola. "+esc(keep);
+  else if(!state.demo && state.mode==="app" && pc.status==="invalid")
+    text="⚠ <strong>La configuración de paquetes en Firebase no trae paquetes legibles</strong> "+
+      "(<code>"+esc(PUBLIC_PLANS_PATH)+"</code>"+(pc.error ? ": "+esc(pc.error) : "")+"). "+
+      "Vuelve a guardar en tu página de planes. "+esc(keep);
+  else if(!state.demo && state.mode==="app" && pc.status==="error")
+    text="⚠ <strong>Firebase no dejó leer la configuración de paquetes</strong> "+
+      "(<code>"+esc(PUBLIC_PLANS_PATH)+"</code>"+(pc.error ? ": "+esc(pc.error) : "")+"). "+
+      "Si dice <code>permission-denied</code>, faltan las reglas nuevas: cópialas en "+
+      "<strong>Ajustes ⚙️ → Firebase</strong> y publícalas en Firestore → Reglas. "+esc(keep);
+  if(text){ bar.innerHTML=text; bar.classList.remove("hidden"); }
+  else { bar.innerHTML=""; bar.classList.add("hidden"); }
+}
+/* Si Ajustes está abierto cuando llega el catálogo, su sección se
+   refresca sola (sin borrar un texto pegado a medias). */
+function refreshPackageCatalogSettings(){
+  var section=document.getElementById("pkgCatalogSection");
+  if(!section || typeof packageCatalogSettingsHtml!=="function") return;
+  var paste=document.getElementById("pkgCatalogPaste");
+  if(paste && paste.value.trim()) return;
+  section.innerHTML=packageCatalogSettingsHtml();
+  wirePackageCatalogSettings(document);
+}
+function catalogItemById(id){
+  var items=(state.packageCatalog && state.packageCatalog.items) || [];
+  for(var i=0;i<items.length;i++) if(items[i].id===id) return items[i];
+  return null;
+}
+function isStandaloneMobileItem(item){
+  return !!item && (/^movil$/.test(norm(item.type).trim()) || item.sourceKind==="mobile");
+}
+function catalogMobileOptions(){
+  var items=(state.packageCatalog && state.packageCatalog.items) || [];
+  return items.filter(isStandaloneMobileItem);
+}
+/* Precio y tipo al sumarle un móvil del archivo a un paquete base:
+   siempre sobre el precio promoción del paquete (precio − descuento)
+   más el precio del móvil, como pidió Lucy. Solo se le recuerda que
+   en su página de paquetes, en Internet + Móvil sin TV el descuento
+   del paquete no aplica, por si así se lo cobraron y quiere corregir
+   el precio a mano. */
+function catalogCombo(base,mobile){
+  if(!base) return null;
+  if(!mobile) return {name:base.name,price:base.promoPrice,
+    commissionType:base.commissionType,packageId:base.id,
+    note:catalogPriceNote(base)};
+  var t=norm(base.type);
+  var discountWarning=/internet/.test(t) && !/\btv\b|television/.test(t) &&
+    base.promoDiscount>0;
+  var basePrice=base.promoPrice;
+  var label=base.commissionType;
+  if(label==="3P") label="3PM";
+  else if(label==="2P") label="2PM";
+  else if(label==="1P") label="1PM";
+  else if(!label) label=commissionLabelForPlan(
+    Object.assign({},base,{hasMobile:true}));
+  return {
+    name:base.name+" + "+mobile.name,
+    price:Math.round((basePrice+mobile.promoPrice)*100)/100,
+    commissionType:label,
+    packageId:base.id+"+"+mobile.id,
+    note:"Precio promoción "+formatMoney(base.promoPrice)+" + móvil "+
+      formatMoney(mobile.promoPrice)+". "+
+      (discountWarning
+        ? "Ojo: en tu página de paquetes, en Internet + Móvil sin TV el descuento del paquete no aplica; "+
+          "si así se lo cobraron, corrige el precio a mano. "
+        : "")+
+      "Si el móvil te sale a otro precio, corrige el Precio del paquete a mano."
+  };
+}
+function catalogPriceNote(item){
+  if(!item) return "";
+  if(item.promoDiscount>0)
+    return "Precio promoción: "+formatMoney(item.price)+" − descuento "+
+      formatMoney(item.promoDiscount)+" = "+formatMoney(item.promoPrice)+"/mes"+
+      (item.promoMonths>0
+        ? " (promo "+item.promoMonths+(item.promoMonths===1?" mes":" meses")+")"
+        : " (descuento permanente)")+".";
+  return "Precio de tu página de planes: "+formatMoney(item.promoPrice)+"/mes (sin descuento promo).";
+}
+function catalogItemMeta(item){
+  var bits=[];
+  if(item.type) bits.push(item.type);
+  if(item.mbSpec) bits.push(item.mbSpec);
+  if(item.channels>0) bits.push(item.channels+" canales");
+  if(item.commissionType) bits.push("cuenta como "+item.commissionType+" para comisión");
+  return bits.join(" · ");
+}
+/* Reconoce el paquete pegado de la plataforma contra el archivo:
+   por nombre exacto, o por velocidad + tipo de comisión cuando solo
+   un paquete del archivo coincide. Si hay duda, no adivina. */
+function matchCatalogPackage(raw){
+  var items=(state.packageCatalog && state.packageCatalog.items) || [];
+  if(!raw || !items.length) return null;
+  var t=norm(raw).trim();
+  var byName=items.filter(function(item){
+    var n=norm(item.name).trim();
+    return n.length>3 && (t===n || t.indexOf(n)>-1);
+  }).sort(function(a,b){ return b.name.length-a.name.length; });
+  if(byName.length) return byName[0];
+  var speedMatch=t.match(/(\d{2,4})\s*(mb|mbps|megas)/);
+  if(!speedMatch) return null;
+  var generic=detectPackage(raw);
+  var genericType=generic ? commissionTypeForPackage(generic) : null;
+  if(!genericType) return null;
+  var candidates=items.filter(function(item){
+    var m=norm(item.mbSpec).match(/(\d{2,4})\s*mbps/);
+    return m && parseInt(m[1],10)===parseInt(speedMatch[1],10) &&
+      item.commissionType===genericType.label;
+  });
+  return candidates.length===1 ? candidates[0] : null;
+}
+
+var FIELDS = ["name","phone","phone2","address","postalCode","coordinates","sipreId","package","packagePrice",
+  /* Paquete elegido del archivo de la página de paquetes: su id en ese
+     archivo y cómo cuenta para comisión (3PM, 3P, 2PM, 2P, 1PM o 1P),
+     para que la comisión no dependa de adivinarlo desde el nombre. */
+  "packageId","packageCommissionType","email","installAt","cutoffDate",
   "payLimitDate","account","reference","orderOs","moduleHub","formatTitle","comment","notes","status",
   /* Fechas de corte/límite pegadas o corregidas a mano: no se recalculan encima. */
   "billingCutoffLocked","billingPayLimitLocked"];
 var CONFIG_KEY = "misProspectosFirebaseConfig";
 var CONFIG_MANUAL_KEY = "misProspectosFirebaseConfigManual";
 /* Marca de versión de esta página. En CADA actualización hay que subirla
-   aquí (APP_VERSION) y en el nombre de la caché de data:application/javascript;base64,LyogTWlzIHByb3NwZWN0b3Mg4oCUIHNlcnZpY2Ugd29ya2VyOiBhYnJlIGxhIGFwcCBzaW4gaW50ZXJuZXQgeSBhdmlzYQogICBjdWFuZG8gbGxlZ2EgdW5hIHZlcnNpw7NuIG51ZXZhLiBMYSBtYXJjYSBkZSB2ZXJzacOzbiB2YSBlbiBlbCBub21icmUKICAgZGUgbGEgY2FjaMOpIChtaXMtcHJvc3BlY3Rvcy12TikgeSBkZWJlIHN1YmlyIGp1bnRvIGNvbiBBUFBfVkVSU0lPTgogICBkZWwgaW5kZXguaHRtbCBlbiBjYWRhIGFjdHVhbGl6YWNpw7NuLgogICBFbiBHaXRIdWIgUGFnZXMgZXN0ZSBhcmNoaXZvIGRlYmUgaXIgSlVOVE8gYSBpbmRleC5odG1sIChtaXNtYSBjYXJwZXRhKQogICBwYXJhIHBvZGVyIGNvbnRyb2xhciBsYSBww6FnaW5hLgogICBMb3MgZGF0b3MgZGUgY2xpZW50ZXMgbnVuY2Egc2UgZ3VhcmRhbiBhcXXDrTogdml2ZW4gZW4gRmlyZXN0b3JlLAogICBxdWUgbWFuZWphIHN1IHByb3BpYSBjYWNow6kgb2ZmbGluZS4gKi8KY29uc3QgQ0FDSEUgPSAibWlzLXByb3NwZWN0b3MtdjIyIjsKY29uc3QgQ09SRSA9IFsiLi8iLCAiLi9pbmRleC5odG1sIiwgIi4vbWFuaWZlc3Qud2VibWFuaWZlc3QiLCAiLi9pY29uLTE5Mi5wbmciLCAiLi9pY29uLTUxMi5wbmciXTsKCnNlbGYuYWRkRXZlbnRMaXN0ZW5lcigiaW5zdGFsbCIsIChldmVudCkgPT4gewogIC8qIGNhY2hlOiJyZWxvYWQiIHRyYWUgbG9zIGFyY2hpdm9zIGZyZXNjb3MgZGUgR2l0SHViLCBzaW4gcXVlZGFyc2UKICAgICBjb24gbGEgY29waWEgdmllamEgcXVlIGVsIG5hdmVnYWRvciBndWFyZGEgdW5vcyBtaW51dG9zLiAqLwogIGV2ZW50LndhaXRVbnRpbCgKICAgIGNhY2hlcy5vcGVuKENBQ0hFKQogICAgICAudGhlbigoY2FjaGUpID0+IGNhY2hlLmFkZEFsbChDT1JFLm1hcCgodSkgPT4gbmV3IFJlcXVlc3QodSwge2NhY2hlOiAicmVsb2FkIn0pKSkKICAgICAgICAuY2F0Y2goKCkgPT4gY2FjaGUuYWRkKG5ldyBSZXF1ZXN0KCIuL2luZGV4Lmh0bWwiLCB7Y2FjaGU6ICJyZWxvYWQifSkpKSkKICApOwogIC8qIFNpbiBza2lwV2FpdGluZyBhdXRvbcOhdGljbzogc2kgeWEgaGFiw61hIHVuYSB2ZXJzacOzbiBlbiB1c28sIGVzdGEKICAgICBlc3BlcmEgeSBsYSBww6FnaW5hIG11ZXN0cmEgZWwgYXZpc28gIk51ZXZhIHZlcnNpw7NuIjsgYWwgdG9jYXIKICAgICAiQWN0dWFsaXphciIgbGxlZ2EgZWwgbWVuc2FqZSBkZSBhYmFqbyB5IHRvbWEgZWwgY29udHJvbC4gKi8KfSk7CgpzZWxmLmFkZEV2ZW50TGlzdGVuZXIoIm1lc3NhZ2UiLCAoZXZlbnQpID0+IHsKICBpZiAoIWV2ZW50LmRhdGEpIHJldHVybjsKICBpZiAoZXZlbnQuZGF0YS50eXBlID09PSAiU0tJUF9XQUlUSU5HIikgc2VsZi5za2lwV2FpdGluZygpOwogIGlmIChldmVudC5kYXRhLnR5cGUgPT09ICJHRVRfVkVSU0lPTiIgJiYgZXZlbnQucG9ydHNbMF0pCiAgICBldmVudC5wb3J0c1swXS5wb3N0TWVzc2FnZSh7Y2FjaGU6IENBQ0hFfSk7Cn0pOwoKc2VsZi5hZGRFdmVudExpc3RlbmVyKCJhY3RpdmF0ZSIsIChldmVudCkgPT4gewogIGV2ZW50LndhaXRVbnRpbCgKICAgIGNhY2hlcy5rZXlzKCkKICAgICAgLnRoZW4oKGtleXMpID0+IFByb21pc2UuYWxsKGtleXMuZmlsdGVyKChrKSA9PiBrICE9PSBDQUNIRSkubWFwKChrKSA9PiBjYWNoZXMuZGVsZXRlKGspKSkpCiAgICAgIC50aGVuKCgpID0+IHNlbGYuY2xpZW50cy5jbGFpbSgpKQogICk7Cn0pOwoKc2VsZi5hZGRFdmVudExpc3RlbmVyKCJmZXRjaCIsIChldmVudCkgPT4gewogIGlmIChldmVudC5yZXF1ZXN0Lm1ldGhvZCAhPT0gIkdFVCIpIHJldHVybjsKICBpZiAoIWV2ZW50LnJlcXVlc3QudXJsLnN0YXJ0c1dpdGgoc2VsZi5yZWdpc3RyYXRpb24uc2NvcGUpKSByZXR1cm47IC8qIEZpcmViYXNlIHkgR29vZ2xlOiBzaWVtcHJlIHBvciByZWQgKi8KICAvKiBMYSBww6FnaW5hIHNlIHBpZGUgcmV2YWxpZGFuZG8gKG5vLWNhY2hlKSBwYXJhIHF1ZSB1bmEgdmVyc2nDs24KICAgICByZWNpw6luIHJlZW1wbGF6YWRhIGVuIEdpdEh1YiBzZSB2ZWEgc2luIGVzcGVyYXIgZWwgY2FjaMOpIEhUVFA7CiAgICAgc2luIHNlw7FhbCwgc2UgYWJyZSBsYSBjb3BpYSBndWFyZGFkYS4gKi8KICBjb25zdCBpc1BhZ2UgPSBldmVudC5yZXF1ZXN0Lm1vZGUgPT09ICJuYXZpZ2F0ZSIgfHwKICAgIC9cL2luZGV4XC5odG1sJC8udGVzdChuZXcgVVJMKGV2ZW50LnJlcXVlc3QudXJsKS5wYXRobmFtZSk7CiAgY29uc3QgcmVxdWVzdCA9IGlzUGFnZQogICAgPyBuZXcgUmVxdWVzdChldmVudC5yZXF1ZXN0LnVybCwge2NhY2hlOiAibm8tY2FjaGUiLCBjcmVkZW50aWFsczogInNhbWUtb3JpZ2luIn0pCiAgICA6IGV2ZW50LnJlcXVlc3Q7CiAgZXZlbnQucmVzcG9uZFdpdGgoCiAgICBmZXRjaChyZXF1ZXN0KQogICAgICAudGhlbigocmVzKSA9PiB7CiAgICAgICAgaWYgKHJlcy5vaykgewogICAgICAgICAgY29uc3QgY29weSA9IHJlcy5jbG9uZSgpOwogICAgICAgICAgY2FjaGVzLm9wZW4oQ0FDSEUpLnRoZW4oKGNhY2hlKSA9PiBjYWNoZS5wdXQoZXZlbnQucmVxdWVzdCwgY29weSkpOwogICAgICAgIH0KICAgICAgICByZXR1cm4gcmVzOwogICAgICB9KQogICAgICAuY2F0Y2goKCkgPT4gY2FjaGVzLm1hdGNoKGV2ZW50LnJlcXVlc3QpLnRoZW4oKGhpdCkgPT4gaGl0IHx8IGNhY2hlcy5tYXRjaCgiLi9pbmRleC5odG1sIikpKQogICk7Cn0pOwo=
+   aquí (APP_VERSION) y en el nombre de la caché de data:application/javascript;base64,LyogTWlzIHByb3NwZWN0b3Mg4oCUIHNlcnZpY2Ugd29ya2VyOiBhYnJlIGxhIGFwcCBzaW4gaW50ZXJuZXQgeSBhdmlzYQogICBjdWFuZG8gbGxlZ2EgdW5hIHZlcnNpw7NuIG51ZXZhLiBMYSBtYXJjYSBkZSB2ZXJzacOzbiB2YSBlbiBlbCBub21icmUKICAgZGUgbGEgY2FjaMOpIChtaXMtcHJvc3BlY3Rvcy12TikgeSBkZWJlIHN1YmlyIGp1bnRvIGNvbiBBUFBfVkVSU0lPTgogICBkZWwgaW5kZXguaHRtbCBlbiBjYWRhIGFjdHVhbGl6YWNpw7NuLgogICBFbiBHaXRIdWIgUGFnZXMgZXN0ZSBhcmNoaXZvIGRlYmUgaXIgSlVOVE8gYSBpbmRleC5odG1sIChtaXNtYSBjYXJwZXRhKQogICBwYXJhIHBvZGVyIGNvbnRyb2xhciBsYSBww6FnaW5hLgogICBMb3MgZGF0b3MgZGUgY2xpZW50ZXMgbnVuY2Egc2UgZ3VhcmRhbiBhcXXDrTogdml2ZW4gZW4gRmlyZXN0b3JlLAogICBxdWUgbWFuZWphIHN1IHByb3BpYSBjYWNow6kgb2ZmbGluZS4gKi8KY29uc3QgQ0FDSEUgPSAibWlzLXByb3NwZWN0b3MtdjI0IjsKY29uc3QgQ09SRSA9IFsiLi8iLCAiLi9pbmRleC5odG1sIiwgIi4vbWFuaWZlc3Qud2VibWFuaWZlc3QiLCAiLi9pY29uLTE5Mi5wbmciLCAiLi9pY29uLTUxMi5wbmciXTsKCnNlbGYuYWRkRXZlbnRMaXN0ZW5lcigiaW5zdGFsbCIsIChldmVudCkgPT4gewogIC8qIGNhY2hlOiJyZWxvYWQiIHRyYWUgbG9zIGFyY2hpdm9zIGZyZXNjb3MgZGUgR2l0SHViLCBzaW4gcXVlZGFyc2UKICAgICBjb24gbGEgY29waWEgdmllamEgcXVlIGVsIG5hdmVnYWRvciBndWFyZGEgdW5vcyBtaW51dG9zLiAqLwogIGV2ZW50LndhaXRVbnRpbCgKICAgIGNhY2hlcy5vcGVuKENBQ0hFKQogICAgICAudGhlbigoY2FjaGUpID0+IGNhY2hlLmFkZEFsbChDT1JFLm1hcCgodSkgPT4gbmV3IFJlcXVlc3QodSwge2NhY2hlOiAicmVsb2FkIn0pKSkKICAgICAgICAuY2F0Y2goKCkgPT4gY2FjaGUuYWRkKG5ldyBSZXF1ZXN0KCIuL2luZGV4Lmh0bWwiLCB7Y2FjaGU6ICJyZWxvYWQifSkpKSkKICApOwogIC8qIFNpbiBza2lwV2FpdGluZyBhdXRvbcOhdGljbzogc2kgeWEgaGFiw61hIHVuYSB2ZXJzacOzbiBlbiB1c28sIGVzdGEKICAgICBlc3BlcmEgeSBsYSBww6FnaW5hIG11ZXN0cmEgZWwgYXZpc28gIk51ZXZhIHZlcnNpw7NuIjsgYWwgdG9jYXIKICAgICAiQWN0dWFsaXphciIgbGxlZ2EgZWwgbWVuc2FqZSBkZSBhYmFqbyB5IHRvbWEgZWwgY29udHJvbC4gKi8KfSk7CgpzZWxmLmFkZEV2ZW50TGlzdGVuZXIoIm1lc3NhZ2UiLCAoZXZlbnQpID0+IHsKICBpZiAoIWV2ZW50LmRhdGEpIHJldHVybjsKICBpZiAoZXZlbnQuZGF0YS50eXBlID09PSAiU0tJUF9XQUlUSU5HIikgc2VsZi5za2lwV2FpdGluZygpOwogIGlmIChldmVudC5kYXRhLnR5cGUgPT09ICJHRVRfVkVSU0lPTiIgJiYgZXZlbnQucG9ydHNbMF0pCiAgICBldmVudC5wb3J0c1swXS5wb3N0TWVzc2FnZSh7Y2FjaGU6IENBQ0hFfSk7Cn0pOwoKc2VsZi5hZGRFdmVudExpc3RlbmVyKCJhY3RpdmF0ZSIsIChldmVudCkgPT4gewogIGV2ZW50LndhaXRVbnRpbCgKICAgIGNhY2hlcy5rZXlzKCkKICAgICAgLnRoZW4oKGtleXMpID0+IFByb21pc2UuYWxsKGtleXMuZmlsdGVyKChrKSA9PiBrICE9PSBDQUNIRSkubWFwKChrKSA9PiBjYWNoZXMuZGVsZXRlKGspKSkpCiAgICAgIC50aGVuKCgpID0+IHNlbGYuY2xpZW50cy5jbGFpbSgpKQogICk7Cn0pOwoKc2VsZi5hZGRFdmVudExpc3RlbmVyKCJmZXRjaCIsIChldmVudCkgPT4gewogIGlmIChldmVudC5yZXF1ZXN0Lm1ldGhvZCAhPT0gIkdFVCIpIHJldHVybjsKICBpZiAoIWV2ZW50LnJlcXVlc3QudXJsLnN0YXJ0c1dpdGgoc2VsZi5yZWdpc3RyYXRpb24uc2NvcGUpKSByZXR1cm47IC8qIEZpcmViYXNlIHkgR29vZ2xlOiBzaWVtcHJlIHBvciByZWQgKi8KICAvKiBMYSBww6FnaW5hIHNlIHBpZGUgcmV2YWxpZGFuZG8gKG5vLWNhY2hlKSBwYXJhIHF1ZSB1bmEgdmVyc2nDs24KICAgICByZWNpw6luIHJlZW1wbGF6YWRhIGVuIEdpdEh1YiBzZSB2ZWEgc2luIGVzcGVyYXIgZWwgY2FjaMOpIEhUVFA7CiAgICAgc2luIHNlw7FhbCwgc2UgYWJyZSBsYSBjb3BpYSBndWFyZGFkYS4gKi8KICBjb25zdCBpc1BhZ2UgPSBldmVudC5yZXF1ZXN0Lm1vZGUgPT09ICJuYXZpZ2F0ZSIgfHwKICAgIC9cL2luZGV4XC5odG1sJC8udGVzdChuZXcgVVJMKGV2ZW50LnJlcXVlc3QudXJsKS5wYXRobmFtZSk7CiAgY29uc3QgcmVxdWVzdCA9IGlzUGFnZQogICAgPyBuZXcgUmVxdWVzdChldmVudC5yZXF1ZXN0LnVybCwge2NhY2hlOiAibm8tY2FjaGUiLCBjcmVkZW50aWFsczogInNhbWUtb3JpZ2luIn0pCiAgICA6IGV2ZW50LnJlcXVlc3Q7CiAgZXZlbnQucmVzcG9uZFdpdGgoCiAgICBmZXRjaChyZXF1ZXN0KQogICAgICAudGhlbigocmVzKSA9PiB7CiAgICAgICAgaWYgKHJlcy5vaykgewogICAgICAgICAgY29uc3QgY29weSA9IHJlcy5jbG9uZSgpOwogICAgICAgICAgY2FjaGVzLm9wZW4oQ0FDSEUpLnRoZW4oKGNhY2hlKSA9PiBjYWNoZS5wdXQoZXZlbnQucmVxdWVzdCwgY29weSkpOwogICAgICAgIH0KICAgICAgICByZXR1cm4gcmVzOwogICAgICB9KQogICAgICAuY2F0Y2goKCkgPT4gY2FjaGVzLm1hdGNoKGV2ZW50LnJlcXVlc3QpLnRoZW4oKGhpdCkgPT4gaGl0IHx8IGNhY2hlcy5tYXRjaCgiLi9pbmRleC5odG1sIikpKQogICk7Cn0pOwo=
    (mis-prospectos-vN): el sw.js descargable (SW_ROOT, más abajo) toma su
    caché de APP_VERSION, así que siempre coincide con la versión que
    anuncia la página. Así el aviso flotante de "Nueva versión" sale una
    sola vez por versión en cada dispositivo. */
-var APP_VERSION = "v22";
-var APP_VERSION_LABEL = "Versión 25 dic 2026 · v22";
+var APP_VERSION = "v24";
+var APP_VERSION_LABEL = "Versión 25 dic 2026 · v24";
 /* Nombre de caché derivado de APP_VERSION: es la única fuente. Lo usan
    la comparación con el service worker en espera y buildSwRoot(), que
-   genera el sw.js descargable de Ajustes, así la página, data:application/javascript;base64,LyogTWlzIHByb3NwZWN0b3Mg4oCUIHNlcnZpY2Ugd29ya2VyOiBhYnJlIGxhIGFwcCBzaW4gaW50ZXJuZXQgeSBhdmlzYQogICBjdWFuZG8gbGxlZ2EgdW5hIHZlcnNpw7NuIG51ZXZhLiBMYSBtYXJjYSBkZSB2ZXJzacOzbiB2YSBlbiBlbCBub21icmUKICAgZGUgbGEgY2FjaMOpIChtaXMtcHJvc3BlY3Rvcy12TikgeSBkZWJlIHN1YmlyIGp1bnRvIGNvbiBBUFBfVkVSU0lPTgogICBkZWwgaW5kZXguaHRtbCBlbiBjYWRhIGFjdHVhbGl6YWNpw7NuLgogICBFbiBHaXRIdWIgUGFnZXMgZXN0ZSBhcmNoaXZvIGRlYmUgaXIgSlVOVE8gYSBpbmRleC5odG1sIChtaXNtYSBjYXJwZXRhKQogICBwYXJhIHBvZGVyIGNvbnRyb2xhciBsYSBww6FnaW5hLgogICBMb3MgZGF0b3MgZGUgY2xpZW50ZXMgbnVuY2Egc2UgZ3VhcmRhbiBhcXXDrTogdml2ZW4gZW4gRmlyZXN0b3JlLAogICBxdWUgbWFuZWphIHN1IHByb3BpYSBjYWNow6kgb2ZmbGluZS4gKi8KY29uc3QgQ0FDSEUgPSAibWlzLXByb3NwZWN0b3MtdjIyIjsKY29uc3QgQ09SRSA9IFsiLi8iLCAiLi9pbmRleC5odG1sIiwgIi4vbWFuaWZlc3Qud2VibWFuaWZlc3QiLCAiLi9pY29uLTE5Mi5wbmciLCAiLi9pY29uLTUxMi5wbmciXTsKCnNlbGYuYWRkRXZlbnRMaXN0ZW5lcigiaW5zdGFsbCIsIChldmVudCkgPT4gewogIC8qIGNhY2hlOiJyZWxvYWQiIHRyYWUgbG9zIGFyY2hpdm9zIGZyZXNjb3MgZGUgR2l0SHViLCBzaW4gcXVlZGFyc2UKICAgICBjb24gbGEgY29waWEgdmllamEgcXVlIGVsIG5hdmVnYWRvciBndWFyZGEgdW5vcyBtaW51dG9zLiAqLwogIGV2ZW50LndhaXRVbnRpbCgKICAgIGNhY2hlcy5vcGVuKENBQ0hFKQogICAgICAudGhlbigoY2FjaGUpID0+IGNhY2hlLmFkZEFsbChDT1JFLm1hcCgodSkgPT4gbmV3IFJlcXVlc3QodSwge2NhY2hlOiAicmVsb2FkIn0pKSkKICAgICAgICAuY2F0Y2goKCkgPT4gY2FjaGUuYWRkKG5ldyBSZXF1ZXN0KCIuL2luZGV4Lmh0bWwiLCB7Y2FjaGU6ICJyZWxvYWQifSkpKSkKICApOwogIC8qIFNpbiBza2lwV2FpdGluZyBhdXRvbcOhdGljbzogc2kgeWEgaGFiw61hIHVuYSB2ZXJzacOzbiBlbiB1c28sIGVzdGEKICAgICBlc3BlcmEgeSBsYSBww6FnaW5hIG11ZXN0cmEgZWwgYXZpc28gIk51ZXZhIHZlcnNpw7NuIjsgYWwgdG9jYXIKICAgICAiQWN0dWFsaXphciIgbGxlZ2EgZWwgbWVuc2FqZSBkZSBhYmFqbyB5IHRvbWEgZWwgY29udHJvbC4gKi8KfSk7CgpzZWxmLmFkZEV2ZW50TGlzdGVuZXIoIm1lc3NhZ2UiLCAoZXZlbnQpID0+IHsKICBpZiAoIWV2ZW50LmRhdGEpIHJldHVybjsKICBpZiAoZXZlbnQuZGF0YS50eXBlID09PSAiU0tJUF9XQUlUSU5HIikgc2VsZi5za2lwV2FpdGluZygpOwogIGlmIChldmVudC5kYXRhLnR5cGUgPT09ICJHRVRfVkVSU0lPTiIgJiYgZXZlbnQucG9ydHNbMF0pCiAgICBldmVudC5wb3J0c1swXS5wb3N0TWVzc2FnZSh7Y2FjaGU6IENBQ0hFfSk7Cn0pOwoKc2VsZi5hZGRFdmVudExpc3RlbmVyKCJhY3RpdmF0ZSIsIChldmVudCkgPT4gewogIGV2ZW50LndhaXRVbnRpbCgKICAgIGNhY2hlcy5rZXlzKCkKICAgICAgLnRoZW4oKGtleXMpID0+IFByb21pc2UuYWxsKGtleXMuZmlsdGVyKChrKSA9PiBrICE9PSBDQUNIRSkubWFwKChrKSA9PiBjYWNoZXMuZGVsZXRlKGspKSkpCiAgICAgIC50aGVuKCgpID0+IHNlbGYuY2xpZW50cy5jbGFpbSgpKQogICk7Cn0pOwoKc2VsZi5hZGRFdmVudExpc3RlbmVyKCJmZXRjaCIsIChldmVudCkgPT4gewogIGlmIChldmVudC5yZXF1ZXN0Lm1ldGhvZCAhPT0gIkdFVCIpIHJldHVybjsKICBpZiAoIWV2ZW50LnJlcXVlc3QudXJsLnN0YXJ0c1dpdGgoc2VsZi5yZWdpc3RyYXRpb24uc2NvcGUpKSByZXR1cm47IC8qIEZpcmViYXNlIHkgR29vZ2xlOiBzaWVtcHJlIHBvciByZWQgKi8KICAvKiBMYSBww6FnaW5hIHNlIHBpZGUgcmV2YWxpZGFuZG8gKG5vLWNhY2hlKSBwYXJhIHF1ZSB1bmEgdmVyc2nDs24KICAgICByZWNpw6luIHJlZW1wbGF6YWRhIGVuIEdpdEh1YiBzZSB2ZWEgc2luIGVzcGVyYXIgZWwgY2FjaMOpIEhUVFA7CiAgICAgc2luIHNlw7FhbCwgc2UgYWJyZSBsYSBjb3BpYSBndWFyZGFkYS4gKi8KICBjb25zdCBpc1BhZ2UgPSBldmVudC5yZXF1ZXN0Lm1vZGUgPT09ICJuYXZpZ2F0ZSIgfHwKICAgIC9cL2luZGV4XC5odG1sJC8udGVzdChuZXcgVVJMKGV2ZW50LnJlcXVlc3QudXJsKS5wYXRobmFtZSk7CiAgY29uc3QgcmVxdWVzdCA9IGlzUGFnZQogICAgPyBuZXcgUmVxdWVzdChldmVudC5yZXF1ZXN0LnVybCwge2NhY2hlOiAibm8tY2FjaGUiLCBjcmVkZW50aWFsczogInNhbWUtb3JpZ2luIn0pCiAgICA6IGV2ZW50LnJlcXVlc3Q7CiAgZXZlbnQucmVzcG9uZFdpdGgoCiAgICBmZXRjaChyZXF1ZXN0KQogICAgICAudGhlbigocmVzKSA9PiB7CiAgICAgICAgaWYgKHJlcy5vaykgewogICAgICAgICAgY29uc3QgY29weSA9IHJlcy5jbG9uZSgpOwogICAgICAgICAgY2FjaGVzLm9wZW4oQ0FDSEUpLnRoZW4oKGNhY2hlKSA9PiBjYWNoZS5wdXQoZXZlbnQucmVxdWVzdCwgY29weSkpOwogICAgICAgIH0KICAgICAgICByZXR1cm4gcmVzOwogICAgICB9KQogICAgICAuY2F0Y2goKCkgPT4gY2FjaGVzLm1hdGNoKGV2ZW50LnJlcXVlc3QpLnRoZW4oKGhpdCkgPT4gaGl0IHx8IGNhY2hlcy5tYXRjaCgiLi9pbmRleC5odG1sIikpKQogICk7Cn0pOwo=
+   genera el sw.js descargable de Ajustes, así la página, data:application/javascript;base64,LyogTWlzIHByb3NwZWN0b3Mg4oCUIHNlcnZpY2Ugd29ya2VyOiBhYnJlIGxhIGFwcCBzaW4gaW50ZXJuZXQgeSBhdmlzYQogICBjdWFuZG8gbGxlZ2EgdW5hIHZlcnNpw7NuIG51ZXZhLiBMYSBtYXJjYSBkZSB2ZXJzacOzbiB2YSBlbiBlbCBub21icmUKICAgZGUgbGEgY2FjaMOpIChtaXMtcHJvc3BlY3Rvcy12TikgeSBkZWJlIHN1YmlyIGp1bnRvIGNvbiBBUFBfVkVSU0lPTgogICBkZWwgaW5kZXguaHRtbCBlbiBjYWRhIGFjdHVhbGl6YWNpw7NuLgogICBFbiBHaXRIdWIgUGFnZXMgZXN0ZSBhcmNoaXZvIGRlYmUgaXIgSlVOVE8gYSBpbmRleC5odG1sIChtaXNtYSBjYXJwZXRhKQogICBwYXJhIHBvZGVyIGNvbnRyb2xhciBsYSBww6FnaW5hLgogICBMb3MgZGF0b3MgZGUgY2xpZW50ZXMgbnVuY2Egc2UgZ3VhcmRhbiBhcXXDrTogdml2ZW4gZW4gRmlyZXN0b3JlLAogICBxdWUgbWFuZWphIHN1IHByb3BpYSBjYWNow6kgb2ZmbGluZS4gKi8KY29uc3QgQ0FDSEUgPSAibWlzLXByb3NwZWN0b3MtdjI0IjsKY29uc3QgQ09SRSA9IFsiLi8iLCAiLi9pbmRleC5odG1sIiwgIi4vbWFuaWZlc3Qud2VibWFuaWZlc3QiLCAiLi9pY29uLTE5Mi5wbmciLCAiLi9pY29uLTUxMi5wbmciXTsKCnNlbGYuYWRkRXZlbnRMaXN0ZW5lcigiaW5zdGFsbCIsIChldmVudCkgPT4gewogIC8qIGNhY2hlOiJyZWxvYWQiIHRyYWUgbG9zIGFyY2hpdm9zIGZyZXNjb3MgZGUgR2l0SHViLCBzaW4gcXVlZGFyc2UKICAgICBjb24gbGEgY29waWEgdmllamEgcXVlIGVsIG5hdmVnYWRvciBndWFyZGEgdW5vcyBtaW51dG9zLiAqLwogIGV2ZW50LndhaXRVbnRpbCgKICAgIGNhY2hlcy5vcGVuKENBQ0hFKQogICAgICAudGhlbigoY2FjaGUpID0+IGNhY2hlLmFkZEFsbChDT1JFLm1hcCgodSkgPT4gbmV3IFJlcXVlc3QodSwge2NhY2hlOiAicmVsb2FkIn0pKSkKICAgICAgICAuY2F0Y2goKCkgPT4gY2FjaGUuYWRkKG5ldyBSZXF1ZXN0KCIuL2luZGV4Lmh0bWwiLCB7Y2FjaGU6ICJyZWxvYWQifSkpKSkKICApOwogIC8qIFNpbiBza2lwV2FpdGluZyBhdXRvbcOhdGljbzogc2kgeWEgaGFiw61hIHVuYSB2ZXJzacOzbiBlbiB1c28sIGVzdGEKICAgICBlc3BlcmEgeSBsYSBww6FnaW5hIG11ZXN0cmEgZWwgYXZpc28gIk51ZXZhIHZlcnNpw7NuIjsgYWwgdG9jYXIKICAgICAiQWN0dWFsaXphciIgbGxlZ2EgZWwgbWVuc2FqZSBkZSBhYmFqbyB5IHRvbWEgZWwgY29udHJvbC4gKi8KfSk7CgpzZWxmLmFkZEV2ZW50TGlzdGVuZXIoIm1lc3NhZ2UiLCAoZXZlbnQpID0+IHsKICBpZiAoIWV2ZW50LmRhdGEpIHJldHVybjsKICBpZiAoZXZlbnQuZGF0YS50eXBlID09PSAiU0tJUF9XQUlUSU5HIikgc2VsZi5za2lwV2FpdGluZygpOwogIGlmIChldmVudC5kYXRhLnR5cGUgPT09ICJHRVRfVkVSU0lPTiIgJiYgZXZlbnQucG9ydHNbMF0pCiAgICBldmVudC5wb3J0c1swXS5wb3N0TWVzc2FnZSh7Y2FjaGU6IENBQ0hFfSk7Cn0pOwoKc2VsZi5hZGRFdmVudExpc3RlbmVyKCJhY3RpdmF0ZSIsIChldmVudCkgPT4gewogIGV2ZW50LndhaXRVbnRpbCgKICAgIGNhY2hlcy5rZXlzKCkKICAgICAgLnRoZW4oKGtleXMpID0+IFByb21pc2UuYWxsKGtleXMuZmlsdGVyKChrKSA9PiBrICE9PSBDQUNIRSkubWFwKChrKSA9PiBjYWNoZXMuZGVsZXRlKGspKSkpCiAgICAgIC50aGVuKCgpID0+IHNlbGYuY2xpZW50cy5jbGFpbSgpKQogICk7Cn0pOwoKc2VsZi5hZGRFdmVudExpc3RlbmVyKCJmZXRjaCIsIChldmVudCkgPT4gewogIGlmIChldmVudC5yZXF1ZXN0Lm1ldGhvZCAhPT0gIkdFVCIpIHJldHVybjsKICBpZiAoIWV2ZW50LnJlcXVlc3QudXJsLnN0YXJ0c1dpdGgoc2VsZi5yZWdpc3RyYXRpb24uc2NvcGUpKSByZXR1cm47IC8qIEZpcmViYXNlIHkgR29vZ2xlOiBzaWVtcHJlIHBvciByZWQgKi8KICAvKiBMYSBww6FnaW5hIHNlIHBpZGUgcmV2YWxpZGFuZG8gKG5vLWNhY2hlKSBwYXJhIHF1ZSB1bmEgdmVyc2nDs24KICAgICByZWNpw6luIHJlZW1wbGF6YWRhIGVuIEdpdEh1YiBzZSB2ZWEgc2luIGVzcGVyYXIgZWwgY2FjaMOpIEhUVFA7CiAgICAgc2luIHNlw7FhbCwgc2UgYWJyZSBsYSBjb3BpYSBndWFyZGFkYS4gKi8KICBjb25zdCBpc1BhZ2UgPSBldmVudC5yZXF1ZXN0Lm1vZGUgPT09ICJuYXZpZ2F0ZSIgfHwKICAgIC9cL2luZGV4XC5odG1sJC8udGVzdChuZXcgVVJMKGV2ZW50LnJlcXVlc3QudXJsKS5wYXRobmFtZSk7CiAgY29uc3QgcmVxdWVzdCA9IGlzUGFnZQogICAgPyBuZXcgUmVxdWVzdChldmVudC5yZXF1ZXN0LnVybCwge2NhY2hlOiAibm8tY2FjaGUiLCBjcmVkZW50aWFsczogInNhbWUtb3JpZ2luIn0pCiAgICA6IGV2ZW50LnJlcXVlc3Q7CiAgZXZlbnQucmVzcG9uZFdpdGgoCiAgICBmZXRjaChyZXF1ZXN0KQogICAgICAudGhlbigocmVzKSA9PiB7CiAgICAgICAgaWYgKHJlcy5vaykgewogICAgICAgICAgY29uc3QgY29weSA9IHJlcy5jbG9uZSgpOwogICAgICAgICAgY2FjaGVzLm9wZW4oQ0FDSEUpLnRoZW4oKGNhY2hlKSA9PiBjYWNoZS5wdXQoZXZlbnQucmVxdWVzdCwgY29weSkpOwogICAgICAgIH0KICAgICAgICByZXR1cm4gcmVzOwogICAgICB9KQogICAgICAuY2F0Y2goKCkgPT4gY2FjaGVzLm1hdGNoKGV2ZW50LnJlcXVlc3QpLnRoZW4oKGhpdCkgPT4gaGl0IHx8IGNhY2hlcy5tYXRjaCgiLi9pbmRleC5odG1sIikpKQogICk7Cn0pOwo=
    y el sw.js descargado siempre anuncian la misma versión. */
 var APP_CACHE_NAME = "mis-prospectos-" + APP_VERSION;
 var VERSION_SEEN_KEY = "misProspectosVersionVista";
@@ -769,7 +1296,30 @@ var VERSION_SEEN_KEY = "misProspectosVersionVista";
 /*__EMBEDDED_CONFIG_START__*/
 var EMBEDDED_FIREBASE_CONFIG = null;
 /*__EMBEDDED_CONFIG_END__*/
-var RULES_TEXT = "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /users/{uid}/{document=**} {\n      allow read, write: if request.auth != null\n                         && request.auth.uid == uid;\n    }\n  }\n}";
+/* Reglas de Firestore: los prospectos siguen privados (solo su
+   cuenta) y el documento compartido de paquetes
+   public/planesIzzi es de lectura pública —los clientes de
+   la página de planes lo leen sin sesión y esta lista toma de ahí
+   los precios— pero solo la cuenta de Lucy puede escribirlo. Con
+   su UID puesto (ya dentro, en Ajustes) quedan listas para copiar
+   y publicar; sin UID sale TU_UID para reemplazarlo. */
+function firestoreRulesText(uid){
+  return "rules_version = '2';\n"+
+    "service cloud.firestore {\n"+
+    "  match /databases/{database}/documents {\n"+
+    "    match /users/{uid}/{document=**} {\n"+
+    "      allow read, write: if request.auth != null\n"+
+    "                         && request.auth.uid == uid;\n"+
+    "    }\n"+
+    "    match /public/planesIzzi {\n"+
+    "      allow read: if true;\n"+
+    "      allow write: if request.auth != null\n"+
+    "                    && request.auth.uid == '"+(uid||"TU_UID")+"';\n"+
+    "    }\n"+
+    "  }\n"+
+    "}";
+}
+var RULES_TEXT = firestoreRulesText("");
 
 var state = {
   mode:"setup",           /* setup | auth | app */
@@ -783,8 +1333,19 @@ var state = {
   commissionMonths:{}, prospectsLoaded:false, commissionMonthsLoaded:false,
   commissionSyncing:false,
   settings:{cven:"CVEN10029399", moduleHub:"", formatTitle:""},
+  /* Paquetes de su página de planes: se leen solos del documento
+     público public/planesIzzi de la misma base Firebase al
+     abrir (nombre, tipo, precio, descuento promo y precio promoción
+     ya calculado). El respaldo manual .json queda guardado en
+     settings/packageCatalog y en este dispositivo por si ese
+     documento todavía no existe o no se puede leer. */
+  packageCatalog:{items:[],loadedAt:"",sourceName:"",sourceType:""},
+  /* Estado de la lectura automática: idle|loading|ok|missing|
+     invalid|error. missing/invalid/error avisan claro arriba de la
+     lista y se sigue con el catálogo cargado antes. */
+  publicCatalog:{status:"idle",fromCache:false,updatedAt:"",checkedAt:"",error:""},
   filter:"todos", query:"",
-  sync:{fromCache:false, hasPendingWrites:false, hasPendingPayments:false, hasPendingCommissionMonths:false, serverSeen:false, cacheSince:0, timer:null,
+  sync:{fromCache:false, hasPendingWrites:false, hasPendingPayments:false, hasPendingCommissionMonths:false, hasPendingPackageCatalog:false, serverSeen:false, cacheSince:0, timer:null,
         pendingWrites:0, pendingSince:0, pendingWarned:false, pendingTimer:null, error:null},
   /* Persistencia offline de Firestore (IndexedDB): idle|pending|ready|error.
      La lista no arranca hasta que se resuelve, para que ninguna
@@ -792,7 +1353,8 @@ var state = {
   persistenceStarted:false, persistenceState:"idle",
   persistencePromise:null, persistenceError:null,
   unsubProspects:null, unsubSettings:null, unsubPayments:null,
-  unsubCommissionMonths:null, installPrompt:null
+  unsubCommissionMonths:null, unsubPackageCatalog:null,
+  unsubPublicPlans:null, installPrompt:null
 };
 
 /* ================= utilidades ================= */
@@ -1475,11 +2037,15 @@ function stopListeners(){
   if(state.unsubSettings){ state.unsubSettings(); state.unsubSettings=null; }
   if(state.unsubPayments){ state.unsubPayments(); state.unsubPayments=null; }
   if(state.unsubCommissionMonths){ state.unsubCommissionMonths(); state.unsubCommissionMonths=null; }
+  if(state.unsubPackageCatalog){ state.unsubPackageCatalog(); state.unsubPackageCatalog=null; }
+  if(state.unsubPublicPlans){ state.unsubPublicPlans(); state.unsubPublicPlans=null; }
+  state.publicCatalog={status:"idle",fromCache:false,updatedAt:"",checkedAt:"",error:""};
+  renderCatalogBar();
   state.prospects=[]; state.payments=[]; state.receiptsCache={};
   state.commissionMonths={}; state.prospectsLoaded=false;
   state.commissionMonthsLoaded=false; state.commissionSyncing=false;
   if(state.sync.pendingTimer) clearTimeout(state.sync.pendingTimer);
-  state.sync={fromCache:false, hasPendingWrites:false, hasPendingPayments:false, hasPendingCommissionMonths:false, serverSeen:false, cacheSince:0, timer:null,
+  state.sync={fromCache:false, hasPendingWrites:false, hasPendingPayments:false, hasPendingCommissionMonths:false, hasPendingPackageCatalog:false, serverSeen:false, cacheSince:0, timer:null,
               pendingWrites:0, pendingSince:0, pendingWarned:false, pendingTimer:null, error:null};
   updateSyncBar();
 }
@@ -1580,7 +2146,7 @@ function updateSyncBar(){
   }
   if(state.demo || state.mode!=="app"){ bar.classList.add("hidden"); return; }
   if(sy.error){ show("warn",sy.error.text); return; }
-  var pending=sy.pendingWrites>0 || sy.hasPendingWrites || sy.hasPendingPayments || sy.hasPendingCommissionMonths;
+  var pending=sy.pendingWrites>0 || sy.hasPendingWrites || sy.hasPendingPayments || sy.hasPendingCommissionMonths || sy.hasPendingPackageCatalog;
   if(state.persistenceState==="error"){
     show("warn","⚠ Este navegador no dejó guardar la copia pendiente en el teléfono"+
       (state.persistenceError && state.persistenceError.code ? " ("+state.persistenceError.code+")" : "")+
@@ -1632,11 +2198,16 @@ function updateSyncBar(){
    ligera, para la agenda), users/<tu uid>/receipts/<prospecto_ciclo>
    (la imagen del comprobante, que solo se descarga al verla, para no
    hacer pesada la lista), users/<tu uid>/commissionMonths/<AAAA-MM>
-   (el historial fijo de comisiones de cada mes cerrado) y
-   users/<tu uid>/settings/main. Las reglas que la app te dice pegar
-   (match /users/{uid}/{document=**}, solo si request.auth.uid == uid)
-   cubren todas esas rutas y nada más: no hay que cambiar reglas para
-   los pagos, los comprobantes ni el historial de comisiones. */
+   (el historial fijo de comisiones de cada mes cerrado),
+   users/<tu uid>/settings/packageCatalog (el respaldo manual de
+   paquetes, por si el documento público no existe) y
+   users/<tu uid>/settings/main. Aparte, la configuración de
+   paquetes de su página de planes vive en public/planesIzzi
+   (lectura pública, escritura solo de su cuenta) y esta lista la
+   lee sola al abrir. Las reglas de Ajustes cubren todo eso: hay que
+   publicarlas una vez con su UID para que la página de planes pueda
+   guardar ahí y esta lista lo lea; los pagos, comprobantes e
+   historial de comisiones no necesitan reglas extra. */
 function userCol(){ return state.db.collection("users").doc(state.user.uid).collection("prospects"); }
 function paymentsCol(){ return state.db.collection("users").doc(state.user.uid).collection("payments"); }
 function receiptsCol(){ return state.db.collection("users").doc(state.user.uid).collection("receipts"); }
@@ -1653,6 +2224,7 @@ function startApp(){
     ? "Modo prueba, sin guardar"
     : "Sesión: "+(state.user.email||state.user.displayName||"")+" · se guarda solo en tu Firebase";
   updateSyncBar();
+  renderCatalogBar();
   renderAll();
   if(state.demo){
     state.prospectsLoaded=true; state.commissionMonthsLoaded=true;
@@ -1732,6 +2304,41 @@ function startApp(){
   }, function(e){
     setSyncError(e,"la lectura de tu historial de comisiones");
   });
+  /* Respaldo manual de paquetes guardado en Firebase: al cargar el
+     .json en un teléfono, sale solo en los demás. Solo se usa
+     mientras el documento público de la página de planes no exista
+     o no se pueda leer: en cuanto ese responde, manda él y este
+     respaldo ya no lo pisa. */
+  state.unsubPackageCatalog=packageCatalogDoc().onSnapshot(
+    {includeMetadataChanges:true}, function(doc){
+    state.sync.hasPendingPackageCatalog=!!(doc.metadata && doc.metadata.hasPendingWrites);
+    if(state.sync.hasPendingPackageCatalog && !state.sync.pendingSince)
+      state.sync.pendingSince=Date.now();
+    var publicOk=state.publicCatalog && state.publicCatalog.status==="ok";
+    var currentIsPublic=state.packageCatalog.sourceType==="firebase";
+    if(doc.exists && !publicOk && !currentIsPublic){
+      var remote=normalizePackageCatalog(doc.data());
+      var localAt=state.packageCatalog.loadedAt||"";
+      if(remote && (!localAt || (remote.loadedAt||"")>=localAt)){
+        if(!remote.sourceType) remote.sourceType="manual";
+        state.packageCatalog=remote;
+        storeLocalPackageCatalog(remote);
+        refreshPackageCatalogSettings();
+      } else if(!remote && !(doc.data().items||[]).length && localAt &&
+                !(doc.metadata && doc.metadata.hasPendingWrites) &&
+                String(doc.data().updatedAt||"")>localAt){
+        /* Se quitaron los paquetes de respaldo desde otro dispositivo. */
+        state.packageCatalog={items:[],loadedAt:"",sourceName:"",sourceType:""};
+        storeLocalPackageCatalog(null);
+        refreshPackageCatalogSettings();
+      }
+    }
+    updateSyncBar();
+  }, function(e){ setSyncError(e,"la lectura de tus paquetes de respaldo"); });
+  /* Paquetes desde la misma base que su página de planes: lectura
+     automática al abrir y escucha en vivo de public/planesIzzi.
+     Si todavía no existe, avisa claro y se sigue con el respaldo. */
+  startPublicPlansListener();
   state.unsubSettings=settingsDoc().onSnapshot(function(doc){
     if(doc.exists){
       var s=doc.data();
@@ -1998,6 +2605,32 @@ function commissionTypeForPackage(pkg){
   if(internet||phone||tv||mobile) return {col:3,label:"1P"};
   return null;
 }
+function commissionTypeFromLabel(label){
+  var map={"3PM":0,"3P":1,"2PM":1,"2P":2,"1PM":2,"1P":3};
+  var key=String(label||"").trim().toUpperCase();
+  return (key in map) ? {col:map[key],label:key} : null;
+}
+/* Tipo de comisión de un prospecto: manda el guardado al elegir el
+   paquete del archivo (packageCommissionType); si no trae, se busca
+   su paquete en el archivo cargado y, en última instancia, se
+   reconoce desde el nombre como antes (3P + móvil, 2P, etc.). */
+function commissionTypeForProspect(p){
+  if(!p) return null;
+  var stored=commissionTypeFromLabel(p.packageCommissionType);
+  if(stored) return stored;
+  if(p.packageId){
+    var base=catalogItemById(String(p.packageId).split("+")[0]);
+    if(base && base.commissionType){
+      if(String(p.packageId).indexOf("+")>-1){
+        var mob=catalogItemById(String(p.packageId).split("+")[1]);
+        var combo=catalogCombo(base,mob);
+        if(combo) return commissionTypeFromLabel(combo.commissionType);
+      }
+      return commissionTypeFromLabel(base.commissionType);
+    }
+  }
+  return commissionTypeForPackage(p.package);
+}
 function categoryById(id){
   for(var i=0;i<COMMISSION_CATEGORIES.length;i++)
     if(COMMISSION_CATEGORIES[i].id===id) return COMMISSION_CATEGORIES[i];
@@ -2073,7 +2706,7 @@ function commissionSnapshotFor(p,excludeId){
   if(!p || p.status!=="instalado" ||
      !/^\d{4}-\d{2}-\d{2}/.test(String(p.installAt||""))) return null;
   var monthKey=String(p.installAt).slice(0,7);
-  var type=commissionTypeForPackage(p.package);
+  var type=commissionTypeForProspect(p);
   var price=parsePackagePrice(p.packagePrice);
   var stored=storedCommissionSnapshot(p);
   var frozenDoc=frozenMonthDoc(monthKey);
@@ -2152,7 +2785,7 @@ function monthCommission(key){
   var sales=salesInMonth(key);
   var rows=sales.map(function(p){
     var snap=commissionSnapshotFor(p);
-    var type=commissionTypeForPackage(p.package);
+    var type=commissionTypeForProspect(p);
     var price=parsePackagePrice(p.packagePrice);
     var rowCat=snap?categoryById(snap.commissionCategoryId):category;
     return {p:p,type:type,price:price,
@@ -2367,7 +3000,7 @@ function prospectGainBadgeText(p){
     formatMoney(snap.commissionAmount);
 }
 function prospectCommissionText(p){
-  var type=commissionTypeForPackage(p.package);
+  var type=commissionTypeForProspect(p);
   var price=parsePackagePrice(p.packagePrice);
   var snap=commissionSnapshotFor(p);
   if(snap){
@@ -2391,14 +3024,14 @@ function prospectCommissionText(p){
   if(type) return "Cuenta como "+type.label+"; falta el precio del paquete";
   return "";
 }
-function commissionPreviewHtml(pkg,priceRaw,installAt,excludeId,status,existing){
-  var type=commissionTypeForPackage(pkg);
+function commissionPreviewHtml(pkg,priceRaw,installAt,excludeId,status,existing,commissionTypeLabel){
+  var type=commissionTypeFromLabel(commissionTypeLabel) || commissionTypeForPackage(pkg);
   if(!pkg || !String(pkg).trim())
     return "💰 <strong>Comisión:</strong> elige el paquete y pon su precio mensual; "+
       "aquí te digo qué porcentaje te toca según tu esquema.";
   if(!type)
     return "💰 <strong>Comisión:</strong> no reconocí ese paquete en tu esquema "+
-      "(3PM, 3P, 2PM, 2P, 1PM o 1P). Elige uno de la lista o escríbelo así, ej. “3P + móvil”, "+
+      "(3PM, 3P, 2PM, 2P, 1PM o 1P). Elige uno de la lista —los de tu página de planes ya traen su tipo— o escríbelo así, ej. “3P + móvil”, "+
       "para que se calcule.";
   var key=/^\d{4}-\d{2}/.test(String(installAt||""))
     ? String(installAt).slice(0,7) : currentMonthKey();
@@ -2406,7 +3039,8 @@ function commissionPreviewHtml(pkg,priceRaw,installAt,excludeId,status,existing)
   /* Si ese mes ya cerró, la categoría es la guardada fija; si la venta
      ya traía su ganancia guardada de ese mes, manda esa. */
   var probe=Object.assign({},existing||{},
-    {status:"instalado",installAt:key+"-01",package:pkg,packagePrice:priceRaw});
+    {status:"instalado",installAt:key+"-01",package:pkg,packagePrice:priceRaw,
+     packageCommissionType:commissionTypeLabel||""});
   var snap=commissionSnapshotFor(probe,excludeId);
   var cat=snap?categoryById(snap.commissionCategoryId):categoryForMonth(key,excludeId);
   var prevSales=prevSalesForMonth(key,excludeId);
@@ -2580,7 +3214,7 @@ function openCommissions(){
       esc(monthNameOnly(sum.key))+'</strong> sale de tus ventas de <strong>'+
       esc(monthNameOnly(sum.prevKey))+'</strong>. Las ventas de '+
       esc(monthNameOnly(sum.key))+' definen tu categoría de '+
-      esc(monthNameOnly(nextKey))+'. El porcentaje se aplica sobre el precio del paquete de cada cliente.</p>'+
+      esc(monthNameOnly(nextKey))+'. El porcentaje se aplica sobre el precio promoción del paquete de cada cliente (el de tu página de planes, ya con el descuento restado).</p>'+
 
     '<div class="comm-summary">'+
       '<div class="comm-box">'+
@@ -3469,7 +4103,8 @@ function detailRows(p){
     ["Fecha de instalación",fmtInstallDate(p.installAt)],
     ["Estado",statusLabel(p.status)],
     ["Paquete",p.package],
-    ["Precio del paquete",parsePackagePrice(p.packagePrice)==null?"":formatMoney(parsePackagePrice(p.packagePrice))],
+    [p.packageId ? "Precio del paquete (promoción)" : "Precio del paquete",
+     parsePackagePrice(p.packagePrice)==null?"":formatMoney(parsePackagePrice(p.packagePrice))],
     [prospectCommissionLabel(p),prospectCommissionText(p)],
     ["Fecha de corte",fmtDate(billing.cutoffDate)],
     ["Fecha límite de pago",fmtDate(billing.payLimitDate)],
@@ -3630,9 +4265,69 @@ function openForm(existing, prefill, notice, opts){
     p.payLimitDate=effDates.payLimitDate;
   }
   var isNew=!existing;
+  /* Paquete del archivo de su página de paquetes: se reconoce por el
+     id guardado (base o base+móvil) o, si el prospecto es de antes,
+     por nombre exacto en el archivo cargado. Si no trae precio, se
+     le pone el precio promoción del archivo; si ya trae uno distinto,
+     se respeta y solo se avisa cuál es el del archivo. */
+  var catalogItems=(state.packageCatalog && state.packageCatalog.items) || [];
+  var chosenCatalogBase=null, chosenCatalogMobile=null;
+  if(p.packageId){
+    chosenCatalogBase=catalogItemById(String(p.packageId).split("+")[0]);
+    if(String(p.packageId).indexOf("+")>-1)
+      chosenCatalogMobile=catalogItemById(String(p.packageId).split("+")[1]);
+  }
+  if(!chosenCatalogBase && p.package){
+    var nameMatches=catalogItems.filter(function(x){
+      return norm(x.name)===norm(p.package);
+    });
+    if(nameMatches.length===1) chosenCatalogBase=nameMatches[0];
+  }
+  var initialCombo=chosenCatalogBase
+    ? catalogCombo(chosenCatalogBase,chosenCatalogMobile) : null;
+  var chosenPackageId=p.packageId || (initialCombo ? initialCombo.packageId : "");
+  var chosenCommissionType=p.packageCommissionType ||
+    (initialCombo ? initialCombo.commissionType : "");
   var pkgKnown=PACKAGES.some(function(x){ return x.value===p.package; });
-  var pkgValue=pkgKnown ? p.package : (p.package ? "Otro" : "");
-  var pkgOther=pkgKnown ? "" : (p.package||"");
+  var pkgFromCatalog=!!(chosenCatalogBase || chosenPackageId || chosenCommissionType);
+  var pkgValue=(pkgKnown || pkgFromCatalog) ? (p.package||"") : (p.package ? "Otro" : "");
+  var pkgOther=pkgValue==="Otro" ? (p.package||"") : "";
+  var initialPrice=p.packagePrice||"";
+  var initialPriceNote="";
+  if(initialCombo){
+    if(!initialPrice){
+      initialPrice=String(initialCombo.price);
+      initialPriceNote=initialCombo.note+" Ya te lo puse en Precio del paquete; lo puedes corregir a mano.";
+    } else if(parsePackagePrice(initialPrice)!==initialCombo.price){
+      initialPriceNote="Precio guardado: "+formatMoney(parsePackagePrice(initialPrice))+
+        ". El precio promoción actual de este paquete es "+
+        formatMoney(initialCombo.price)+"; si quieres tomarlo, vuelve a elegir el paquete en la lista.";
+    } else initialPriceNote=initialCombo.note;
+  }
+  var catalogHint=catalogItems.length
+    ? (state.packageCatalog.sourceType==="firebase"
+        ? "📦 Paquetes leídos automáticamente de Firebase, de la misma base que tu página de planes"+
+          (state.packageCatalog.loadedAt
+            ? " (actualizados el "+fmtDate(String(state.packageCatalog.loadedAt).slice(0,10))+")" : "")+
+          ", con su precio promoción ya calculado (precio − descuento). Al elegir uno, el precio se llena solo."
+        : "📦 Salen los paquetes de tu respaldo"+
+          (state.packageCatalog.sourceName ? " ("+state.packageCatalog.sourceName+")" : "")+
+          (state.packageCatalog.loadedAt
+            ? ", cargado el "+fmtDate(String(state.packageCatalog.loadedAt).slice(0,10)) : "")+
+          ", con su precio promoción ya calculado (precio − descuento). Al elegir uno, el precio se llena solo. "+
+          "En cuanto tu página de planes guarde en Firebase, aquí se leen solos de ahí.")
+    : "Tus paquetes se leen solos de Firebase en cuanto tu página de planes guarde su configuración ahí. "+
+      "Mientras, puedes cargar tu archivo planes-izzi-actualizados.json como respaldo en "+
+      "Ajustes ⚙️ → Paquetes de tu página de izzi.";
+  var mobileOptions=catalogMobileOptions();
+  var showMobileAdd=!!(chosenCatalogBase && !isStandaloneMobileItem(chosenCatalogBase) &&
+    !chosenCatalogBase.hasMobile && mobileOptions.length);
+  var mobileAddOptions='<option value="">Sin móvil añadido</option>'+
+    mobileOptions.map(function(m){
+      return '<option value="'+esc(m.id)+'"'+
+        (chosenCatalogMobile && chosenCatalogMobile.id===m.id ? " selected" : "")+'>'+
+        esc(m.name)+" — "+esc(formatMoney(m.promoPrice))+'/mes</option>';
+    }).join("");
 
   var statusOptions=STATUSES.map(function(s){
     return '<option value="'+s.id+'"'+(p.status===s.id?" selected":"")+'>'+esc(s.label)+'</option>';
@@ -3665,16 +4360,22 @@ function openForm(existing, prefill, notice, opts){
       fieldHtml("f_postalCode","Código postal", inputHtml("f_postalCode",{f_postalCode:p.postalCode},"text",'inputmode="numeric" autocomplete="postal-code" placeholder="14330"'))+
       fieldHtml("f_sipreId","SIPREID", inputHtml("f_sipreId",{f_sipreId:p.sipreId},"text",'autocomplete="off" placeholder="989142_0"'))+
     '</div>'+
-    '<div class="field"><label for="pkgSearch">Paquete <span class="hint">escribe para buscar, ej. 100, 3P, móvil</span></label>'+
+    '<div class="field"><label for="pkgSearch">Paquete <span class="hint">escribe para buscar, ej. IZZI 120, 100, 3P, móvil</span></label>'+
       '<input id="pkgSearch" class="input" type="search" enterkeyhint="next" placeholder="Buscar paquete…" autocomplete="off">'+
-      '<div class="pkg-chosen" id="pkgChosen">'+(pkgValue?esc(pkgValue==="Otro"?(pkgOther||"Otro"):pkgValue):'<span class="muted">Sin paquete elegido</span>')+'</div>'+
+      '<div class="pkg-chosen" id="pkgChosen">'+(pkgValue?esc((pkgValue==="Otro"?(pkgOther||"Otro"):pkgValue)+
+        (chosenCommissionType && pkgValue!=="Otro" ? " · cuenta como "+chosenCommissionType : "")):'<span class="muted">Sin paquete elegido</span>')+'</div>'+
+      '<p class="pkg-note" id="pkgCatalogHint">'+esc(catalogHint)+'</p>'+
       '<div class="pkg-list hidden" id="pkgList" role="listbox" aria-label="Paquetes"></div>'+
+      '<div id="pkgMobileWrap" class="'+(showMobileAdd?"":"hidden")+'" style="margin-top:10px">'+
+        '<label for="pkgMobileAdd" style="display:block;font-weight:600;font-size:.92rem;margin-bottom:6px">¿Le sumaste un móvil de tu página de planes? <span class="hint" style="font-weight:400;color:var(--muted);font-size:.85rem">se suma al precio y cuenta como paquete con móvil</span></label>'+
+        '<select id="pkgMobileAdd" class="input">'+mobileAddOptions+'</select></div>'+
       '<div id="pkgOtherWrap" class="'+(pkgValue==="Otro"?"":"hidden")+'" style="margin-top:8px">'+
         '<input id="pkgOther" class="input" type="text" enterkeyhint="next" placeholder="Escribe el paquete" value="'+esc(pkgOther)+'"></div>'+
     '</div>'+
-    '<div class="field"><label for="f_packagePrice">Precio del paquete <span class="hint">mensual, para calcular tu comisión</span></label>'+
+    '<div class="field"><label for="f_packagePrice">Precio del paquete <span class="hint">precio promoción mensual, para tu comisión; al elegir paquete de tu página de planes se llena solo y lo puedes corregir</span></label>'+
       '<input id="f_packagePrice" class="input" type="text" inputmode="decimal" enterkeyhint="next" '+
-      'autocomplete="off" placeholder="Ej. 549" value="'+esc(p.packagePrice||"")+'"></div>'+
+      'autocomplete="off" placeholder="Ej. 348" value="'+esc(initialPrice)+'">'+
+      '<p class="pkg-note'+(initialPriceNote?"":" hidden")+'" id="pkgPriceNote">'+esc(initialPriceNote)+'</p></div>'+
     '<div id="f_packagePriceError" class="notice warn hidden" role="alert" style="margin-top:-4px"></div>'+
     '<div id="commissionPreview" class="notice info small-text" style="margin-top:-4px"></div>'+
     fieldHtml("f_installAt","Fecha de posible instalación / instalación",
@@ -3706,16 +4407,56 @@ function openForm(existing, prefill, notice, opts){
 
   var chosenPackage=pkgValue;
   var pkgList=$("#pkgList",ov), pkgSearch=$("#pkgSearch",ov);
+  function pkgMatches(searchable,q){
+    if(!q) return true;
+    var hay=norm(searchable);
+    return q.split(/\s+/).every(function(tok){ return hay.indexOf(tok)>-1; });
+  }
   function renderPkgList(){
     var q=norm(pkgSearch.value.trim());
-    var lastGroup="", html="";
+    var html="";
+    /* Primero los paquetes de su archivo, con su precio promoción ya
+       calculado; abajo los tipos genéricos de siempre, por si vende
+       algo que no viene en el archivo. */
+    if(catalogItems.length){
+      var lastType=null;
+      catalogItems.forEach(function(item){
+        var searchable=item.name+" "+item.type+" "+item.mbSpec+" "+
+          item.commissionType+" "+item.promoPrice+" "+item.price;
+        if(!pkgMatches(searchable,q)) return;
+        var group=item.type || "Paquetes de tu página de planes";
+        if(group!==lastType){
+          html+='<div class="pkg-group">📦 '+esc(group)+' · de tu página de planes</div>';
+          lastType=group;
+        }
+        html+='<button type="button" class="pkg-item" role="option" data-catalog-id="'+
+          esc(item.id)+'" aria-selected="'+
+          (chosenCatalogBase && item.id===chosenCatalogBase.id)+'">'+
+          '<span class="pkg-top"><span class="pkg-name">'+esc(item.name)+'</span>'+
+          '<span class="pkg-promo">'+esc(formatMoney(item.promoPrice))+'/mes</span></span>'+
+          '<span class="pkg-meta">'+esc(catalogItemMeta(item))+
+          (item.promoDiscount>0
+            ? " · "+esc(formatMoney(item.price))+" − "+esc(formatMoney(item.promoDiscount))+
+              " de descuento promo"+(item.promoMonths>0
+                ? " por "+item.promoMonths+(item.promoMonths===1?" mes":" meses") : " permanente")
+            : " · sin descuento promo")+
+          '</span></button>';
+      });
+    }
+    var genericHtml="", lastGroup="";
     PACKAGES.forEach(function(item){
-      if(q && norm(item.label).indexOf(q)===-1 && norm(item.group).indexOf(q)===-1) return;
-      if(item.group!==lastGroup){ html+='<div class="pkg-group">'+esc(item.group)+'</div>'; lastGroup=item.group; }
-      html+='<button type="button" class="pkg-item" role="option" data-pkg="'+esc(item.value)+
-        '" aria-selected="'+(item.value===chosenPackage)+'">'+esc(item.label)+'</button>';
+      if(!pkgMatches(item.label+" "+item.group,q)) return;
+      if(item.group!==lastGroup){ genericHtml+='<div class="pkg-group">'+esc(item.group)+'</div>'; lastGroup=item.group; }
+      genericHtml+='<button type="button" class="pkg-item" role="option" data-pkg="'+esc(item.value)+
+        '" aria-selected="'+(item.value===chosenPackage && !chosenCatalogBase)+'">'+esc(item.label)+'</button>';
     });
-    pkgList.innerHTML=html||'<div class="pkg-group">Ningún paquete coincide. Prueba con la velocidad, ej. 100.</div>';
+    if(genericHtml && catalogItems.length && html)
+      html+='<div class="pkg-group">— o un tipo genérico, con el precio a mano —</div>';
+    html+=genericHtml;
+    pkgList.innerHTML=html||'<div class="pkg-group">Ningún paquete coincide. Prueba con el nombre o la velocidad, ej. IZZI 120.</div>';
+    Array.prototype.forEach.call(pkgList.querySelectorAll("[data-catalog-id]"),function(b){
+      b.addEventListener("click",function(){ chooseCatalogPackage(b.dataset.catalogId); });
+    });
     Array.prototype.forEach.call(pkgList.querySelectorAll("[data-pkg]"),function(b){
       b.addEventListener("click",function(){ choosePackage(b.dataset.pkg); });
     });
@@ -3728,17 +4469,66 @@ function openForm(existing, prefill, notice, opts){
     if(!box) return;
     box.innerHTML=commissionPreviewHtml(currentPackageText(),
       $("#f_packagePrice",ov).value, $("#f_installAt",ov).value,
-      existing?existing.id:null, $("#f_status",ov).value, existing);
+      existing?existing.id:null, $("#f_status",ov).value, existing,
+      chosenPackage==="Otro" ? "" : chosenCommissionType);
+  }
+  function setPriceNote(text){
+    var note=$("#pkgPriceNote",ov);
+    note.textContent=text||"";
+    note.classList.toggle("hidden",!text);
+  }
+  function updateMobileAdd(){
+    var show=!!(chosenCatalogBase && !isStandaloneMobileItem(chosenCatalogBase) &&
+      !chosenCatalogBase.hasMobile && mobileOptions.length);
+    $("#pkgMobileWrap",ov).classList.toggle("hidden",!show);
+    if(show) $("#pkgMobileAdd",ov).value=chosenCatalogMobile ? chosenCatalogMobile.id : "";
+  }
+  /* Elegir paquete del archivo llena solo el Precio del paquete con
+     su precio promoción (o el total con móvil sumado); queda
+     editable por si le cobraron otro precio. */
+  function applyCatalogCombo(){
+    var combo=catalogCombo(chosenCatalogBase,chosenCatalogMobile);
+    if(!combo) return;
+    chosenPackage=combo.name;
+    chosenPackageId=combo.packageId;
+    chosenCommissionType=combo.commissionType;
+    $("#pkgChosen",ov).textContent=combo.name+
+      (combo.commissionType ? " · cuenta como "+combo.commissionType : "");
+    $("#f_packagePrice",ov).value=String(combo.price);
+    setPriceNote(combo.note+" Puedes corregirlo a mano si te cobraron otro precio.");
+    updateMobileAdd();
+    showPackagePriceError();
+  }
+  function chooseCatalogPackage(id){
+    var item=catalogItemById(id);
+    if(!item) return;
+    chosenCatalogBase=item;
+    chosenCatalogMobile=null;
+    $("#pkgOtherWrap",ov).classList.add("hidden");
+    applyCatalogCombo();
+    pkgList.classList.add("hidden");
+    refreshCommissionPreview();
+    $("#f_packagePrice",ov).focus();
   }
   function choosePackage(value){
     chosenPackage=value;
+    chosenCatalogBase=null; chosenCatalogMobile=null;
+    chosenPackageId=""; chosenCommissionType="";
     $("#pkgChosen",ov).textContent=value;
     $("#pkgOtherWrap",ov).classList.toggle("hidden", value!=="Otro");
+    updateMobileAdd();
+    setPriceNote(value==="Otro" ? "" :
+      "Tipo genérico: pon el precio promoción mensual a mano aquí abajo para que se calcule tu comisión.");
     pkgList.classList.add("hidden");
     refreshCommissionPreview();
     if(value==="Otro") $("#pkgOther",ov).focus();
     else $("#f_packagePrice",ov).focus();
   }
+  $("#pkgMobileAdd",ov).addEventListener("change",function(){
+    chosenCatalogMobile=this.value ? catalogItemById(this.value) : null;
+    applyCatalogCombo();
+    refreshCommissionPreview();
+  });
   $("#pkgOther",ov).addEventListener("input",refreshCommissionPreview);
   $("#f_packagePrice",ov).addEventListener("input",function(){
     if(!packagePriceError($("#f_packagePrice",ov).value)) showPackagePriceError();
@@ -3802,8 +4592,12 @@ function openForm(existing, prefill, notice, opts){
     if(t.tagName==="TEXTAREA") return;
     e.preventDefault();
     if(t===pkgSearch){
-      var first=pkgList.querySelector("[data-pkg]");
-      if(first && !pkgList.classList.contains("hidden")){ choosePackage(first.dataset.pkg); return; }
+      var first=pkgList.querySelector("[data-catalog-id],[data-pkg]");
+      if(first && !pkgList.classList.contains("hidden")){
+        if(first.dataset.catalogId) chooseCatalogPackage(first.dataset.catalogId);
+        else choosePackage(first.dataset.pkg);
+        return;
+      }
     }
     var focusables=Array.prototype.slice.call(
       form.querySelectorAll("input,select,textarea,button[type=submit]"))
@@ -3828,6 +4622,8 @@ function openForm(existing, prefill, notice, opts){
       package: chosenPackage==="Otro" ? (val("pkgOther")||"Otro") : chosenPackage,
       packagePrice:(function(){ var pp=parsePackagePrice(val("f_packagePrice"));
         return pp==null ? "" : String(Math.round(pp*100)/100); })(),
+      packageId: chosenPackage==="Otro" ? "" : chosenPackageId,
+      packageCommissionType: chosenPackage==="Otro" ? "" : chosenCommissionType,
       status:val("f_status"), installAt:val("f_installAt"),
       cutoffDate:val("f_cutoffDate"), payLimitDate:val("f_payLimitDate"),
       account:accountCompact(val("f_account")), reference:val("f_reference"), orderOs:val("f_orderOs"),
@@ -4148,13 +4944,25 @@ function parsePlatform(text){
   if(cutoff){ data.cutoffDate=cutoff; data.billingCutoffLocked="1"; }
   var payLimit=parsePlatformDateOnly(out.payLimitRaw);
   if(payLimit){ data.payLimitDate=payLimit; data.billingPayLimitLocked="1"; }
-  var pkg=detectPackage(out.packageRaw);
+  /* Paquete pegado: primero se busca en el archivo de paquetes
+     cargado (nombre exacto o velocidad + tipo sin duda) y de ahí
+     sale su precio promoción; si no coincide, se reconoce el tipo
+     genérico como antes. */
+  var catalogMatch=matchCatalogPackage(out.packageRaw);
+  var pkg=catalogMatch ? catalogMatch.name : detectPackage(out.packageRaw);
   if(pkg) data.package=pkg;
+  if(catalogMatch){
+    data.packageId=catalogMatch.id;
+    data.packageCommissionType=catalogMatch.commissionType;
+  }
   /* Precio del paquete para la comisión: de su etiqueta (Precio:,
-     Mensualidad:) o de un $ pegado en la línea del paquete. */
+     Mensualidad:) si viene; si no, el precio promoción del archivo;
+     y si tampoco, un $ pegado en la línea del paquete. */
   if(data.packagePrice){
     var pp=parsePackagePrice(data.packagePrice);
     if(pp!=null) data.packagePrice=String(Math.round(pp*100)/100);
+  } else if(catalogMatch){
+    data.packagePrice=String(catalogMatch.promoPrice);
   } else if(out.packageRaw){
     var moneyMatch=String(out.packageRaw).match(/\$\s*([\d,]+(?:\.\d{1,2})?)/);
     if(moneyMatch){
@@ -4643,7 +5451,9 @@ function openPaste(){
 /* ================= respaldo exportar / importar ================= */
 var CSV_COLS=[["name","Nombre"],["phone","Teléfono"],["phone2","Teléfono secundario"],
   ["address","Dirección"],["postalCode","Código postal"],["coordinates","Coordenadas"],["sipreId","SIPREID"],
-  ["package","Paquete"],["packagePrice","Precio del paquete"],["email","Correo"],["installAt","Instalación"],
+  ["package","Paquete"],["packagePrice","Precio del paquete"],
+  ["packageId","Paquete id del archivo"],["packageCommissionType","Paquete tipo comisión"],
+  ["email","Correo"],["installAt","Instalación"],
   ["cutoffDate","Fecha de corte"],["payLimitDate","Fecha límite de pago"],["account","Cuenta"],
   ["reference","Referencia"],["orderOs","OS"],["moduleHub","Módulo / hub"],
   ["formatTitle","Título del formato"],["comment","Comentario"],["notes","Notas"],["status","Estado"],
@@ -4654,7 +5464,7 @@ var CSV_COLS=[["name","Nombre"],["phone","Teléfono"],["phone2","Teléfono secun
 function exportJson(){
   downloadFile("mis-prospectos-respaldo.json",
     JSON.stringify({exportado:new Date().toISOString(),prospectos:state.prospects,
-      pagosMarcados:state.payments,
+      pagosMarcados:state.payments,paquetesIzzi:state.packageCatalog,
       historialComisiones:Object.keys(state.commissionMonths).sort().map(function(k){
         return state.commissionMonths[k];
       })},null,2),
@@ -4698,10 +5508,16 @@ function importData(file){
   var reader=new FileReader();
   reader.onload=function(){
     try{
-      var items=[], historial=[];
+      var items=[], historial=[], catalogoRespaldo=null;
       if(/\.json$/i.test(file.name)){
         var parsed=JSON.parse(reader.result);
+        if(parsed && Array.isArray(parsed.plans)){
+          toast("Ese es tu archivo de paquetes: cárgalo como respaldo en Ajustes → Paquetes de tu página de izzi");
+          return;
+        }
         items=Array.isArray(parsed)?parsed:(parsed.prospectos||parsed.prospects||[]);
+        catalogoRespaldo=(!Array.isArray(parsed) && parsed.paquetesIzzi)
+          ? normalizePackageCatalog(parsed.paquetesIzzi) : null;
         historial=(!Array.isArray(parsed) && Array.isArray(parsed.historialComisiones))
           ? parsed.historialComisiones.filter(function(m){
               return m && m.frozen && /^\d{4}-\d{2}$/.test(String(m.monthKey||"")) &&
@@ -4725,11 +5541,14 @@ function importData(file){
         });
       }
       items=items.map(cleanProspect).filter(function(p){ return p.name||p.phone||p.account; });
-      if(!items.length && !historial.length){
+      if(!items.length && !historial.length && !catalogoRespaldo){
         toast("Ese archivo no trae prospectos que pueda leer"); return;
       }
       askSheet("Importar respaldo",
         "Se van a agregar "+items.length+" prospecto(s) a tu lista"+
+        (catalogoRespaldo
+          ? ", se restaura tu lista de "+catalogoRespaldo.items.length+" paquetes de izzi con su precio promoción"
+          : "")+
         (historial.length
           ? " y el historial fijo de comisiones de "+historial.length+" mes(es)"+
             " (los meses que ya tengas guardados fijos no se sobrescriben)"
@@ -4737,6 +5556,7 @@ function importData(file){
         ". Los que ya tienes no se borran.",
         "Sí, importar").then(function(yes){
           if(!yes) return;
+          if(catalogoRespaldo) savePackageCatalog(catalogoRespaldo).catch(function(){});
           /* Historial fijo de comisiones del respaldo: solo meses que
              todavía no estén guardados fijos aquí. */
           historial.forEach(function(m){
@@ -4951,6 +5771,182 @@ function embedConfigInHtml(html,cfg){
   return out;
 }
 
+
+/* Ajustes → Paquetes de tu página de izzi: se leen solos de la
+   misma base Firebase (public/planesIzzi) al abrir y cuando
+   ella edita en su página de planes; el .json queda de respaldo. */
+function packageCatalogSettingsHtml(){
+  var cat=state.packageCatalog||{items:[]};
+  var items=cat.items||[];
+  var pc=state.publicCatalog||{status:"idle"};
+  var example=items.filter(function(x){ return x.promoDiscount>0; })[0]||items[0];
+  var keepText=items.length
+    ? "Mientras, sigues con los "+items.length+" paquetes cargados antes"+
+      (cat.sourceName ? " ("+cat.sourceName+")" : "")+"."
+    : "Mientras, al elegir paquete salen los tipos genéricos (3P, 2P, 1P…) y el precio lo pones a mano.";
+  var html='<h3>Paquetes de tu página de izzi</h3>'+
+    '<p class="muted small-text">Ahora se leen <strong>solos de la misma base de datos Firebase</strong> '+
+    'que tu página de planes (<code>'+esc(PUBLIC_PLANS_PATH)+'</code>, campo <code>configJson</code>): al abrir esta lista y cada vez que '+
+    'edites un paquete allá, aquí se actualiza sin cargar archivos. Al elegir paquete en un prospecto salen '+
+    'con su <strong>precio promoción ya calculado</strong> (precio − descuento promo; ej. $429 − $81 = $348) '+
+    'y el <strong>Precio del paquete</strong> se llena solo para tu comisión. Queda editable por si te cobraron otro precio.</p>';
+  if(state.demo){
+    html+='<div class="notice info small-text">Modo prueba: sin conectar Firebase no se lee el documento '+
+      'de paquetes. Puedes cargar el .json aquí abajo solo para ver cómo se ve; no se guarda.</div>';
+  } else if(pc.status==="ok"){
+    html+='<div class="notice ok small-text">✓ <strong>Leyendo los paquetes desde Firebase</strong> '+
+      '(<code>'+esc(PUBLIC_PLANS_PATH)+'</code>)'+
+      (pc.fromCache ? ' · copia de este teléfono, confirmando con el servidor' : '')+
+      (pc.updatedAt ? ' · configuración actualizada el '+
+        esc(fmtDate(String(pc.updatedAt).slice(0,10))) : '')+
+      '. No tienes que cargar ningún archivo: si cambias un precio en tu página de planes, aquí se actualiza solo.</div>';
+  } else if(pc.status==="missing"){
+    html+='<div class="notice warn small-text">⚠ <strong>Todavía no existe la configuración de paquetes en Firebase</strong> '+
+      '(<code>'+esc(PUBLIC_PLANS_PATH)+'</code>). Entra a tu página de planes con tu cuenta y guarda '+
+      'cualquier edición una vez para crearla; en cuanto exista, aquí se lee sola. '+esc(keepText)+'</div>';
+  } else if(pc.status==="invalid"){
+    html+='<div class="notice warn small-text">⚠ <strong>La configuración en Firebase no trae paquetes legibles</strong> '+
+      '(<code>'+esc(PUBLIC_PLANS_PATH)+'</code>'+(pc.error ? ': '+esc(pc.error) : '')+'). '+
+      'Vuelve a guardar en tu página de planes. '+esc(keepText)+'</div>';
+  } else if(pc.status==="error"){
+    html+='<div class="notice warn small-text">⚠ <strong>Firebase no dejó leer la configuración de paquetes</strong> '+
+      '(<code>'+esc(PUBLIC_PLANS_PATH)+'</code>'+(pc.error ? ': '+esc(pc.error) : '')+'). '+
+      'Si dice <code>permission-denied</code>, faltan las reglas nuevas: cópialas abajo en '+
+      '<strong>Firebase → Reglas de seguridad</strong> (ya traen tu UID) y publícalas en Firestore → Reglas. '+
+      esc(keepText)+'</div>';
+  } else {
+    html+='<div class="notice info small-text">Leyendo los paquetes desde Firebase '+
+      '(<code>'+esc(PUBLIC_PLANS_PATH)+'</code>)…</div>';
+  }
+  if(items.length){
+    html+='<div class="notice '+(cat.sourceType==="firebase" ? "ok" : "info")+' small-text">'+
+      (cat.sourceType==="firebase" ? "✓ " : "📦 ")+'<strong>'+items.length+' paquete'+
+      (items.length===1?"":"s")+' '+(cat.sourceType==="firebase" ? "de Firebase" : "de respaldo")+'</strong>'+
+      (cat.sourceName ? ' · <code>'+esc(cat.sourceName)+'</code>' : '')+
+      (cat.loadedAt ? ' · '+(cat.sourceType==="firebase" ? "actualizados" : "cargado")+' el '+
+        esc(fmtDate(String(cat.loadedAt).slice(0,10))) : '')+
+      (example ? '<br>Ej. '+esc(example.name)+': '+esc(catalogPriceNote(example)) : '')+
+      '</div>'+
+      '<details class="catalog-preview"><summary>Ver paquetes y su precio promoción</summary>'+
+      '<div class="catalog-list">'+items.map(function(item){
+        return '<div class="catalog-row"><span class="c-main"><strong>'+esc(item.name)+'</strong>'+
+          '<span class="c-meta">'+esc(catalogItemMeta(item))+
+          (item.promoDiscount>0
+            ? ' · '+esc(formatMoney(item.price))+' − '+esc(formatMoney(item.promoDiscount))+' de descuento'
+            : ' · sin descuento promo')+'</span></span>'+
+          '<span class="c-price">'+esc(formatMoney(item.promoPrice))+'/mes</span></div>';
+      }).join("")+'</div></details>';
+  }
+  html+='<div class="sheet-actions">'+
+      (state.demo ? '' :
+        '<button type="button" class="btn primary" id="pkgCatalogRefresh">Actualizar ahora desde Firebase</button>')+
+      '<button type="button" class="btn" id="pkgCatalogFileBtn">Respaldo manual: cargar .json</button>'+
+      (items.length && cat.sourceType!=="firebase"
+        ? '<button type="button" class="btn" id="pkgCatalogRemove">Quitar respaldo cargado</button>' : '')+
+    '</div>'+
+    '<input type="file" id="pkgCatalogFile" accept=".json,application/json,text/plain" class="hidden">'+
+    '<details class="catalog-preview"><summary>Respaldo manual: si tu navegador no deja elegir el archivo, pega su texto aquí</summary>'+
+      '<div class="field" style="margin-top:10px"><label for="pkgCatalogPaste">Contenido de planes-izzi-actualizados.json</label>'+
+      '<textarea id="pkgCatalogPaste" class="input mono" rows="6" placeholder="Pega aquí todo el contenido del archivo, tal cual"></textarea></div>'+
+      '<button type="button" class="btn block" id="pkgCatalogPasteBtn">Usar texto pegado como respaldo</button>'+
+    '</details>'+
+    '<div id="pkgCatalogMsg" class="notice small-text hidden" role="alert"></div>'+
+    '<p class="muted small-text">'+(state.demo
+      ? "Estás en modo prueba: la lista vive solo en esta sesión y no se guarda. Conecta tu Firebase para leerla de ahí."
+      : "El .json es solo respaldo, por si el documento de Firebase todavía no existe o no se puede leer: "+
+        "queda guardado en tu Firebase y en este dispositivo, y en cuanto el documento público responda, ese manda. "+
+        "Los prospectos ya guardados no cambian su precio cuando cambia un paquete; el precio nuevo sale al elegir "+
+        "el paquete en uno nuevo o al volver a elegirlo al editar.")+'</p>';
+  return html;
+}
+function wirePackageCatalogSettings(ov){
+  var section=$("#pkgCatalogSection",ov);
+  if(!section) return;
+  function showMsg(kind,text){
+    var msg=$("#pkgCatalogMsg",ov);
+    if(!msg) return;
+    msg.className="notice "+kind+" small-text";
+    msg.textContent=text;
+  }
+  function refresh(msgKind,msgText){
+    section.innerHTML=packageCatalogSettingsHtml();
+    wirePackageCatalogSettings(ov);
+    if(msgText) showMsg(msgKind,msgText);
+  }
+  function applyCatalog(catalog){
+    var example=catalog.items.filter(function(x){ return x.promoDiscount>0; })[0]||catalog.items[0];
+    var write=savePackageCatalog(catalog);
+    refresh("ok","✓ "+catalog.items.length+" paquetes de respaldo cargados de "+catalog.sourceName+
+      ". Ya salen al elegir paquete en un prospecto, con su precio promoción. "+
+      "Es solo respaldo: en cuanto el documento de Firebase responda, ese manda"+
+      (example ? " (ej. "+example.name+": "+catalogPriceNote(example)+")" : "")+
+      (state.demo ? " En modo prueba no se guarda."
+        : navigator.onLine
+          ? " Guardado en este teléfono, subiendo a Firebase para tus otros dispositivos."
+          : " Guardado en este teléfono, pendiente de subir cuando vuelva la señal."));
+    toast(catalog.items.length+" paquetes de respaldo cargados con su precio promoción");
+    if(write && write.catch) write.catch(function(e){
+      showMsg("warn","Los paquetes quedaron en este teléfono, pero Firebase no aceptó guardarlos para tus otros dispositivos. "+
+        "Error exacto: "+firestoreErrorText(e)+". "+firestoreErrorHelp(e));
+    });
+  }
+  function loadText(text,sourceName){
+    try{ applyCatalog(parsePackageCatalogText(text,sourceName)); }
+    catch(e){ showMsg("warn","⚠ "+e.message); }
+  }
+  var refreshBtn=$("#pkgCatalogRefresh",ov);
+  if(refreshBtn) refreshBtn.addEventListener("click",function(){
+    refreshBtn.disabled=true;
+    refreshBtn.textContent="Leyendo desde Firebase…";
+    refreshPublicPlansNow().then(function(pc){
+      if(pc.status==="ok")
+        toast("📦 Paquetes leídos desde Firebase: "+
+          ((state.packageCatalog.items||[]).length)+" paquetes");
+      else if(pc.status==="missing")
+        toast("Todavía no existe la configuración de paquetes en Firebase");
+      else toast("Firebase no dejó leer los paquetes: revisa el aviso");
+    }).catch(function(e){
+      toast("Firebase no dejó leer los paquetes: "+firestoreErrorText(e));
+    }).then(function(){
+      /* La sección ya se refrescó sola con el resultado. */
+      var btn=$("#pkgCatalogRefresh",ov);
+      if(btn){ btn.disabled=false; btn.textContent="Actualizar ahora desde Firebase"; }
+    });
+  });
+  var fileBtn=$("#pkgCatalogFileBtn",ov), fileInput=$("#pkgCatalogFile",ov);
+  if(fileBtn && fileInput){
+    fileBtn.addEventListener("click",function(){ fileInput.click(); });
+    fileInput.addEventListener("change",function(){
+      var file=fileInput.files && fileInput.files[0];
+      fileInput.value="";
+      if(!file) return;
+      if(file.size>5*1024*1024){
+        showMsg("warn","⚠ Ese archivo pesa demasiado para ser el de paquetes ("+
+          Math.round(file.size/1024)+" KB). Revisa que sea planes-izzi-actualizados.json.");
+        return;
+      }
+      var reader=new FileReader();
+      reader.onload=function(){ loadText(reader.result,file.name); };
+      reader.onerror=function(){
+        showMsg("warn","⚠ No se pudo leer ese archivo en este navegador. Prueba pegando su texto aquí abajo.");
+      };
+      reader.readAsText(file);
+    });
+  }
+  var pasteBtn=$("#pkgCatalogPasteBtn",ov);
+  if(pasteBtn) pasteBtn.addEventListener("click",function(){
+    loadText($("#pkgCatalogPaste",ov).value,"texto pegado");
+  });
+  var removeBtn=$("#pkgCatalogRemove",ov);
+  if(removeBtn) removeBtn.addEventListener("click",function(){
+    var write=savePackageCatalog(null);
+    refresh("info","Respaldo quitado. Si el documento de Firebase responde, los paquetes se leen de ahí; "+
+      "si no, al elegir paquete salen los tipos genéricos hasta que cargues otro respaldo.");
+    toast("Respaldo de paquetes quitado");
+    if(write && write.catch) write.catch(function(){});
+  });
+}
+
 /* ================= ajustes ================= */
 function openSettings(){
   var s=state.settings;
@@ -4980,6 +5976,10 @@ function openSettings(){
       '<button type="button" class="btn" id="dlIcon192">icon-192.png</button>'+
       '<button type="button" class="btn" id="dlIcon512">icon-512.png</button>'+
     '</div>'+
+    '</section>'+
+
+    '<section id="pkgCatalogSection" aria-label="Paquetes de tu página de izzi">'+
+      packageCatalogSettingsHtml()+
     '</section>'+
 
     '<h3>Abrir en otro dispositivo</h3>'+
@@ -5056,11 +6056,20 @@ function openSettings(){
     '<button type="button" class="btn primary block" id="connTestBtn">Probar conexión con Firebase</button>'+
     '<div id="connTestResult"></div>'+
     '<p class="muted small-text">Tus prospectos viven en <code>users/'+esc(state.user?state.user.uid:"tu-uid")+'/prospects</code>, '+
-    'tus pagos marcados en <code>users/'+esc(state.user?state.user.uid:"tu-uid")+'/payments</code> y los comprobantes '+
-    '(imagen reducida) en <code>users/'+esc(state.user?state.user.uid:"tu-uid")+'/receipts</code>. '+
-    'Las reglas de aquí abajo cubren todas esas rutas, solo para tu cuenta: no tienes que cambiarlas.</p>'+
-    '<div class="field"><label for="rulesBox">Reglas de seguridad de Firestore</label>'+
-    '<textarea id="rulesBox" class="input mono" rows="8" readonly>'+esc(RULES_TEXT)+'</textarea></div>'+
+    'tus pagos marcados en <code>users/'+esc(state.user?state.user.uid:"tu-uid")+'/payments</code>, '+
+    'tu respaldo manual de paquetes en <code>users/'+esc(state.user?state.user.uid:"tu-uid")+'/settings/packageCatalog</code> y los comprobantes '+
+    '(imagen reducida) en <code>users/'+esc(state.user?state.user.uid:"tu-uid")+'/receipts</code>: todo eso es privado, solo para tu cuenta. '+
+    'La configuración de paquetes de tu página de planes vive en <code>'+esc(PUBLIC_PLANS_PATH)+'</code> (campo <code>configJson</code>): '+
+    'se lee sin sesión para que tus clientes vean los paquetes y esta lista tome los precios sola, pero solo tu cuenta puede cambiarla.</p>'+
+    (state.demo
+      ? '<div class="notice info small-text">En modo prueba las reglas salen con <code>TU_UID</code>: '+
+        'ya dentro con tu cuenta, aquí salen con tu UID puesto, listas para copiar y publicar una sola vez.</div>'
+      : '<div class="notice info small-text"><strong>Una sola vez:</strong> copia las reglas de aquí abajo '+
+        '(ya traen tu UID) y publícalas en Firebase → Firestore Database → Reglas. Sin publicarlas, tu página de planes '+
+        'no podrá guardar los paquetes en Firebase ni esta lista podrá leerlos; tus prospectos no se afectan.</div>')+
+    '<div class="field"><label for="rulesBox">Reglas de seguridad de Firestore'+(state.demo?'':' (con tu UID)')+'</label>'+
+    '<textarea id="rulesBox" class="input mono" rows="12" readonly>'+
+      esc(firestoreRulesText(state.user?state.user.uid:""))+'</textarea></div>'+
     '<div class="sheet-actions">'+
       '<button type="button" class="btn" id="copyRules2">Copiar reglas</button>'+
       '<button type="button" class="btn" id="reconfigBtn">Cambiar configuración</button>'+
@@ -5075,6 +6084,7 @@ function openSettings(){
     '</div>');
 
   wireDeviceBox(ov,"settings",300);
+  wirePackageCatalogSettings(ov);
   var linkBtn=$("#linkEmailBtn",ov);
   if(linkBtn) linkBtn.addEventListener("click",function(){
     var msg=$("#linkMsg",ov);
@@ -5209,7 +6219,9 @@ function openSettings(){
   $("#connTestBtn",ov).addEventListener("click",function(){
     testFirebaseConnection($("#connTestBtn",ov),$("#connTestResult",ov));
   });
-  $("#copyRules2",ov).addEventListener("click",function(){ copyText(RULES_TEXT,"Reglas copiadas"); });
+  $("#copyRules2",ov).addEventListener("click",function(){
+    copyText(firestoreRulesText(state.user?state.user.uid:""),"Reglas copiadas, con tu UID");
+  });
   $("#settingsSignOutBtn",ov).addEventListener("click",signOutNow);
   $("#reconfigBtn",ov).addEventListener("click",function(){
     var embedded=normalizeConfig(EMBEDDED_FIREBASE_CONFIG);
@@ -5233,6 +6245,7 @@ function openSettings(){
 function enterDemo(){
   state.demo=true; state.user=null; state.prospects=[]; state.payments=[]; state.receiptsCache={};
   state.commissionMonths={}; commissionSyncAttempts={};
+  state.publicCatalog={status:"idle",fromCache:false,updatedAt:"",checkedAt:"",error:""};
   startApp();
   toast("Modo prueba: nada de lo que escribas se guarda");
 }
@@ -5241,6 +6254,9 @@ function signOutNow(){
   closeSheet();
   if(state.demo){ state.demo=false; state.prospects=[]; state.payments=[]; state.receiptsCache={};
     state.commissionMonths={}; state.prospectsLoaded=false; state.commissionMonthsLoaded=false;
+    /* Lo cargado en la prueba no se guarda: vuelve la lista de
+       paquetes que este dispositivo ya tenía guardada, si había. */
+    state.packageCatalog=loadLocalPackageCatalog()||{items:[],loadedAt:"",sourceName:"",sourceType:""};
     var cfg=loadStoredConfig();
     if(cfg && state.config) showView("auth"); else showView("setup");
     return;
@@ -5379,6 +6395,8 @@ function wire(){
   }
   checkVersionMark();
 }
+var localCatalog=loadLocalPackageCatalog();
+if(localCatalog) state.packageCatalog=localCatalog;
 var initialConfig=resolveInitialConfig();
 if(initialConfig) state.config=initialConfig;
 wire();
